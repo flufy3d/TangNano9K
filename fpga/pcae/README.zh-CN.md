@@ -121,7 +121,7 @@ $GW build.tcl hdmi     # HDMI，  输出 impl/pnr/pcae_hdmi.fs
 | 命令 | 检查内容 | 结果 |
 | --- | --- | --- |
 | `python sim/run_engine.py` | 8 组规则各跑 3 代，逐格对照模型 | 0 误差 |
-| `python sim/run_core.py lcd` | 核心模块，4 个 Seed：初始世界、2 代后的网格、一整帧像素、重新生成的初始世界 | Seed 5 四项全部 0 误差；Seed 0（对称世界）前三项 0 误差 |
+| `python sim/run_core.py lcd` | 核心模块，4 个 Seed：初始世界、2 代后的网格、一整帧像素、重新生成的初始世界 | Seed 5、0x12、4、0（四个规则族各一个，其中三个是对称世界）四项全部 0 误差 |
 | `sim/tb_ram.v` + Gowin `prim_sim.v` | SDPB 原语搭的网格 RAM | 0 误差 |
 
 HDMI 版没有在显示器上确认过。仿真到 `pcae_core` 的 RGB888 输出为止。PLL、RGB565 抖动和 TMDS 串行化没有仿真。`python sim/run_core.py hdmi` 用 HDMI 参数跑同样的检查，但很慢，重构成双目标之后还没有重跑过。

@@ -121,7 +121,7 @@ Needs Python (numpy, Pillow) and Icarus Verilog.
 | Command | Checks | Result |
 | --- | --- | --- |
 | `python sim/run_engine.py` | 8 rule sets, 3 generations each, every cell against the model | 0 mismatches |
-| `python sim/run_core.py lcd` | Core module, 4 seeds: soup, grid after 2 generations, one full frame of pixels, regenerated soup | Seed 5: 0 mismatches on all four checks; seed 0 (a symmetric world): 0 mismatches on the first three |
+| `python sim/run_core.py lcd` | Core module, 4 seeds: soup, grid after 2 generations, one full frame of pixels, regenerated soup | Seeds 5, 0x12, 4 and 0 (one per rule family, three of them symmetric worlds): 0 mismatches on all four checks |
 | `sim/tb_ram.v` + Gowin `prim_sim.v` | Grid RAM built from SDPB primitives | 0 mismatches |
 
 The HDMI build has not been confirmed on a monitor. Simulation stops at the RGB888 output of `pcae_core`. The PLL, the RGB565 dither and TMDS serialisation are not simulated. `python sim/run_core.py hdmi` runs the same checks with the HDMI parameters, but it is slow and has not been rerun since the split into two targets.
