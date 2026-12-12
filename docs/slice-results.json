@@ -1,0 +1,66 @@
+{
+  "slicer": "Bambu Studio 02.09.01.70",
+  "reference_printer": "Bambu Lab A1 mini 0.4 nozzle",
+  "filament": "Bambu PLA Basic @BBL A1M",
+  "support": false,
+  "brim": false,
+  "wall_generator": "Arachne",
+  "elephant_foot_compensation_mm": 0.15,
+  "runs": [
+    {
+      "stl": "plate.stl",
+      "sha256": "bdc2f5a763490906f34e091a284a561f94d8bc2cda63148a4af132bced7c3739",
+      "triangles": 3538,
+      "layer_mm": 0.2,
+      "walls": 3,
+      "sparse_infill_percent": 15.0,
+      "time": "model printing time: 37m 48s; total estimated time: 43m 47s",
+      "grams": 15.55,
+      "warning": ""
+    },
+    {
+      "stl": "plate.stl",
+      "sha256": "bdc2f5a763490906f34e091a284a561f94d8bc2cda63148a4af132bced7c3739",
+      "triangles": 3538,
+      "layer_mm": 0.24,
+      "walls": 3,
+      "sparse_infill_percent": 15.0,
+      "time": "model printing time: 34m 2s; total estimated time: 39m 59s",
+      "grams": 15.69,
+      "warning": ""
+    },
+    {
+      "stl": "plate.stl",
+      "sha256": "bdc2f5a763490906f34e091a284a561f94d8bc2cda63148a4af132bced7c3739",
+      "triangles": 3538,
+      "layer_mm": 0.28,
+      "walls": 3,
+      "sparse_infill_percent": 15.0,
+      "time": "model printing time: 31m 0s; total estimated time: 36m 57s",
+      "grams": 15.48,
+      "warning": ""
+    },
+    {
+      "stl": "trial.stl",
+      "sha256": "4ac38d5430af5a445af05833ec8ae056c46ba7bf30807c3417e79b2b1d338436",
+      "triangles": 356,
+      "layer_mm": 0.2,
+      "walls": 3,
+      "sparse_infill_percent": 15.0,
+      "time": "model printing time: 6m 32s; total estimated time: 12m 31s",
+      "grams": 1.48,
+      "warning": ""
+    },
+    {
+      "stl": "usb_gpio.stl",
+      "sha256": "775493445c1d1c407ddeec3adff0e5a01cebc462637a919c8c50ef67e9c89eb4",
+      "triangles": 932,
+      "layer_mm": 0.2,
+      "walls": 3,
+      "sparse_infill_percent": 15.0,
+      "time": "model printing time: 10m 41s; total estimated time: 16m 40s",
+      "grams": 3.54,
+      "warning": ""
+    }
+  ]
+}

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<title>Tang Nano 9K · 打印、装配与实物核对</title>
+<style>
+@page{size:A4;margin:0}
+*{box-sizing:border-box}
+body{margin:0;background:#dce4e6;color:#172e35;font:10pt/1.6 "Microsoft YaHei",sans-serif;-webkit-print-color-adjust:exact}
+section{position:relative;width:210mm;height:297mm;margin:auto;padding:15mm 17mm;background:white;break-after:page}
+section:last-child{break-after:auto}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between}
+header,footer{font:bold 9pt Arial;color:#17626c;letter-spacing:1px}
+header{border-bottom:.5mm solid;padding-bottom:3mm}
+footer{position:absolute;bottom:10mm;left:17mm;right:17mm;border-top:.25mm solid #b9ccce;padding-top:3mm}
+h1{font-size:21pt;line-height:1.28;margin:5mm 0 2mm;letter-spacing:-.25mm}
+h2{font-size:12pt;color:#155e6b;margin:4mm 0 1.6mm}
+p{margin:0 0 2mm}strong{color:#a7441c}
+img{display:block;width:100%;height:auto;border-radius:1.5mm}
+.hero{margin:4mm 0;align-items:stretch}
+.hero img{width:102mm;height:71mm;object-fit:cover}
+.params{width:70mm;background:#eef5f5;padding:4mm 5mm;border-radius:1.5mm}
+.params b{display:block;color:#175d68;margin-bottom:1mm}
+.params p{line-height:1.55;font-size:9.5pt}
+ol{margin:1mm 0 0;padding-left:6mm}
+li{margin-bottom:1.5mm;padding-left:1.5mm}li::marker{font-weight:bold;color:#a7441c}
+.note{background:#fff2e8;padding:3mm 4mm;border-left:1mm solid #cd622d;margin-top:3mm;font-size:9.5pt}
+.small{font-size:9pt;color:#4a6369}
+svg{display:block;width:176mm;height:121mm;margin:3mm 0 0}svg text{font:3.3px "Microsoft YaHei";fill:#162f36;stroke:none}svg .num{font:bold 3.6px Arial;fill:#155e6b}
+@media screen{section{margin:6mm auto;box-shadow:0 2mm 7mm #0001}}
+</style>
+<section>
+<header><span>TANG NANO 9K　 /　 RGB LCD</span><span>01　 /　 02</span></header>
+<h1>开放式屏框　打印与装配</h1>
+<p class="small">适用 121 × 76 × 3 mm 屏幕　·　背面朝上，HDMI 在左，USB-C 在右，排线在上</p>
+<div class="row hero"><img src="../preview/rear.png">
+<div class="params"><b>整套只打一次 plate.stl</b>
+<p>PLA · 0.4 mm 喷嘴<br>0.20 mm 层高 · 3 道墙<br>15% 填充 · 无支撑 · 保持原方向</p>
+<p>A1 mini 参考约 44 分钟、15.55 g。图中颜色用于区分零件，单色即可。</p>
+<p>可先打 trial.stl 试扣，约 1.48 g。试件不装进成品。</p></div></div>
+<h2>先辨认两个端架</h2>
+<p>横梁上的三个长圆孔都朝排线。扣住板角的上唇较宽、平整的是 HDMI 梁，较窄、有台阶的是 USB 梁。两根梁的槽口相向。试扣时先清掉窗口内的拉丝，让斜面朝外滑进扣座。</p>
+<h2>装配顺序</h2>
+<ol>
+<li>断电并拔掉外接线。把屏框正面平放在干净的软垫上，较长的排线护边朝上。屏幕显示面朝下放入，排线顺着宽槽自然回弯。</li>
+<li>先让排线自由放置，暂不接板。托住开发板，从 HDMI、USB 两个短边分别水平套入横梁，让四个板角进入槽内。不要掰开板槽或用力压玻璃。</li>
+<li>先让四个卡钩同时对准框上的扣座。确认排线没有被拉直、折死或压在梁下，再分次交替按四个支脚。检查四个侧窗内的钩肩都已回弹。按原方向插好排线并锁紧插座，够不到时不要硬拉。</li>
+<li>轻按两个按键，试插 USB-C 和 HDMI。检查插头能完全插入，平放时包胶不顶桌。确认排线仍有弧度，再通电。</li>
+</ol>
+<div class="note"><strong>拆卸时先断电，解锁并取出排线。</strong> 托住板和屏幕，从外侧窗口用钝头塑料片轻推卡钩向内，同时微提相应支脚。逐个松开，整组抬起。遇阻先查接触点，避免用板子撬卡扣。</div>
+<footer><span>OPEN FRAME　 /　 PLA</span><span>126.2 × 88.8 × 27.6 mm</span></footer>
+</section>
+<section>
+<header><span>TANG NANO 9K　 /　 FIT CHECK</span><span>02　 /　 02</span></header>
+<h1>背面定位图　1∶1</h1>
+<p>用 A4 纸按<strong>实际大小 / 100%</strong> 打印，关闭适应页面。先量下方 50 mm 校准线，再把屏幕与开发板分别放在图上比对。平面图不代表排线展开长度。</p>
+<svg xmlns="http://www.w3.org/2000/svg" width="176mm" height="121mm" viewBox="0 0 176 121">
+<g transform="translate(27.5 18)" stroke="#214c56" stroke-width=".28" fill="none">
+<rect x="-2.6" y="-2.6" width="126.2" height="81.2" rx="3.55" stroke-dasharray="1 1"/>
+<path d="M19.65 -1V-4.4H77.7V-1" stroke="#dc733e" stroke-width=".55"/>
+<rect width="121" height="76" stroke-width=".45"/>
+<g fill="#e1f3ef" stroke="#368070" stroke-dasharray="1 .65">
+<rect x="21.27" y="58" width="60.96" height="13.65"/>
+<rect x="50.5" y="4.35" width="31.73" height="27.65"/>
+</g>
+<g fill="#e87b4622" stroke="#c3582b"><rect x="11.85" y="-5.1" width="5.6" height="86.2"/><rect x="79.9" y="-5.1" width="5.6" height="86.2"/></g>
+<rect x="13.5" y="32" width="70" height="26" rx="2.55" fill="white" fill-opacity=".92" stroke="#122d33" stroke-width=".42"/>
+<g id="pins" stroke-width=".2" stroke="#907129" fill="#fffdf8"></g>
+<g stroke="#536970" fill="#e4eaec">
+<rect x="11.1" y="37.5" width="11.55" height="15" rx=".45"/>
+<rect x="77.1" y="40.53" width="7.58" height="8.94" rx=".55"/>
+<rect x="26.8" y="35.54" width="23.5" height="5.9"/>
+<circle cx="79.96" cy="36.96" r="1.25"/><circle cx="79.96" cy="53.16" r="1.25"/>
+</g>
+<path d="M27.5 0H75V19H49V35.54H28V19H27.5Z" fill="#f3b64c" fill-opacity=".42" stroke="#ad610b" stroke-dasharray="1 .7"/>
+<text x="51" y="11" text-anchor="middle">FPC 估计范围</text>
+<text class="num" x="49" y="49" text-anchor="middle">70 × 26</text>
+<text x="51.75" y="66" text-anchor="middle">板底出线空间</text>
+<path d="M11 45H-6M85 45H92M13.5 58V86M0 76V86M0 84H13.5M83.5 58H101M98 58V76M96 76H101M0 -7V-12M121 -7V-12M0 -10H121M125 0H133M125 76H133M130 0V76"/>
+<text class="num" x="-7.5" y="46.3" text-anchor="end">HDMI</text>
+<text class="num" x="93.5" y="46.3">USB-C</text>
+<text class="num" x="6.75" y="82.8" text-anchor="middle">13.5</text>
+<text class="num" x="100" y="68">18</text>
+<text class="num" x="60.5" y="-11.3" text-anchor="middle">121</text>
+<text class="num" x="132" y="39">76</text>
+<path d="M35.5 94H85.5M35.5 92V96M85.5 92V96" stroke-width=".45"/>
+<text class="num" x="60.5" y="92" text-anchor="middle">50 mm</text>
+</g></svg>
+<h2>拿实物核对三处</h2>
+<ol>
+<li>黑框是屏幕，橙色竖条是横梁。排线应从上边两根梁之间引出。板子左边离屏左侧 13.5 mm，下边离屏下侧 18 mm。</li>
+<li>板底离屏背 10.2 mm。用垫块临时托起板子，试 48 mm 排线能否自然回弯。偏紧时把模型里的 pcb_y 调大 1 至 2 mm，两根梁一起重打。</li>
+<li>绿色为可选 usb_gpio.stl 提供的弯排针走线区。上排只核对靠 USB 的一段。排线下方不要竖起排针，也别让焊脚顶住排线。</li>
+</ol>
+<div class="note">外壳按 HDMI 24 × 14 mm、USB-C 16 × 10 mm 的直插包胶估算。特殊大头、弯头和转接器需要单独核对。所有配合均为数字模型验证，未进行实体试装。</div>
+<footer><span>REAR VIEW　 /　 SCALE 1 : 1</span><span>A4　 /　 mm</span></footer>
+</section>
+<script>
+for(const y of [33.57,56.43])for(let i=0;i<24;i++){
+ const c=document.createElementNS("http://www.w3.org/2000/svg","circle");
+ c.setAttribute("cx",22.54+2.54*i);c.setAttribute("cy",y);c.setAttribute("r",.5);document.querySelector("#pins").append(c)}
+</script></html>

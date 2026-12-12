@@ -1,0 +1,34 @@
+.work/
+build/
+*.gcode
+__pycache__/
+
+# Local reference material and generated packages
+/docs/board/
+/shot.jpg
+/Nano9K-print.zip
+/*.bundle
+/publish.ps1
+*.glic
+*.lic.dat
+
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+*.lic
+*.license
+*.pem
+*.key
+.DS_Store
+Thumbs.db
+
+# Generated FPGA output
+/fpga/**/impl/
+/fpga/**/work/
+/fpga/**/sim_build/
+*.gprj.user
+*.vcd
+*.fst
+*.wlf
+*.vvp

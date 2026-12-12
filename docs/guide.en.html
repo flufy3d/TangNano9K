@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<title>Tang Nano 9K | Assembly and full-scale fit check</title>
+<style>
+@page{size:A4;margin:0}
+*{box-sizing:border-box}
+body{margin:0;background:#dce4e6;color:#172e35;font:10pt/1.42 Arial,sans-serif;-webkit-print-color-adjust:exact}
+section{position:relative;width:210mm;height:297mm;margin:auto;padding:15mm 17mm;background:white;break-after:page}
+section:last-child{break-after:auto}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between}
+header,footer{font:bold 9pt Arial;color:#17626c;letter-spacing:1px}
+header{border-bottom:.5mm solid;padding-bottom:3mm}
+footer{position:absolute;bottom:10mm;left:17mm;right:17mm;border-top:.25mm solid #b9ccce;padding-top:3mm}
+h1{font-size:21pt;line-height:1.28;margin:5mm 0 2mm;letter-spacing:0}
+h2{font-size:12pt;color:#155e6b;margin:4mm 0 1.6mm}
+p{margin:0 0 2mm}strong{color:#a7441c}
+img{display:block;width:100%;height:auto;border-radius:1.5mm}
+.hero{margin:4mm 0;align-items:stretch}
+.hero img{width:102mm;height:71mm;object-fit:cover}
+.params{width:70mm;background:#eef5f5;padding:4mm 5mm;border-radius:1.5mm}
+.params b{display:block;color:#175d68;margin-bottom:1mm}
+.params p{line-height:1.55;font-size:9pt}
+ol{margin:1mm 0 0;padding-left:6mm}
+li{margin-bottom:1.5mm;padding-left:1.5mm}li::marker{font-weight:bold;color:#a7441c}
+.note{background:#fff2e8;padding:3mm 4mm;border-left:1mm solid #cd622d;margin-top:3mm;font-size:9pt}
+.small{font-size:9pt;color:#4a6369}
+svg{display:block;width:176mm;height:121mm;margin:3mm 0 0}svg text{font:3.3px Arial;fill:#162f36;stroke:none}svg .num{font:bold 3.6px Arial;fill:#155e6b}
+@media screen{section{margin:6mm auto;box-shadow:0 2mm 7mm #0001}}
+</style>
+<section>
+<header><span>TANG NANO 9K / OPEN FRAME</span><span>01 / 02</span></header>
+<h1>Printing and assembly</h1>
+<p class="small">Rear view of the 121 x 76 x 3 mm panel. Keep HDMI on the left, USB-C on the right and the flex cable at the top.</p>
+<div class="row hero"><img src="../preview/rear.png" alt="Rear view with the flex cable at the top">
+<div class="params"><b>Print plate.stl once</b>
+<p>PLA   /   0.4 mm nozzle<br>0.20 mm layers, 3 walls, 15% infill<br>No supports. Keep the layout.</p><p>A1 mini estimate: 44 min, 15.55 g</p><p>Optional clip test: trial.stl (1.48 g)<br>Leave the test pieces out.</p></div></div>
+<h2>Identify the two rails</h2><p>Point the three slots in each rail toward the flex cable. The HDMI rail has wide, flat lips. The USB rail has narrow, stepped lips. Face the board grooves inward. Clear any stringing and try the test clip with its ramp facing out.</p>
+<h2>Assembly</h2><ol><li>Disconnect power and external cables. Lay the bezel face down on a clean, soft pad with the long cable guard at the top. Lower the display face down into the bezel. Let the flex curve gently through the wide recess.</li>
+<li>Leave the flex disconnected. Support the PCB and slide each rail horizontally over its short end until all four corners sit in the grooves. Do not bend the grooves open or press on the glass.</li>
+<li>Align all four hooks with their sockets. Keep the flex free. Press the feet down a little at a time, alternating sides. Check each latch window. Once all hooks return, insert the flex in its original orientation and lock it. Never pull it taut.</li>
+<li>Press and release both buttons. Check that the USB-C and HDMI plugs seat fully and that the feet rest flat with both cables attached. Confirm that the flex still has a gentle curve before applying power.</li>
+</ol>
+<div class="note"><strong>To disassemble, disconnect power, unlock the flex connector and remove the cable first.</strong> Support the panel and board. Push each hook inward through its window with a blunt plastic tool while lifting that foot.</div>
+<footer><span>OPEN FRAME / PLA</span><span>126.2 × 88.8 × 27.6 mm</span></footer>
+</section>
+<section>
+<header><span>TANG NANO 9K / FIT CHECK</span><span>02 / 02</span></header>
+<h1>Rear fit template at full scale</h1><p>Print on A4 paper at 100% (actual size). Disable page scaling and measure the 50 mm bar before comparing the drawing with the panel and board. The cable outline shows its projected footprint, not its unfolded length.</p>
+<svg xmlns="http://www.w3.org/2000/svg" width="176mm" height="121mm" viewBox="0 0 176 121">
+<g transform="translate(27.5 18)" stroke="#214c56" stroke-width=".28" fill="none">
+<rect x="-2.6" y="-2.6" width="126.2" height="81.2" rx="3.55" stroke-dasharray="1 1"/>
+<path d="M19.65 -1V-4.4H77.7V-1" stroke="#dc733e" stroke-width=".55"/>
+<rect width="121" height="76" stroke-width=".45"/>
+<g fill="#e1f3ef" stroke="#368070" stroke-dasharray="1 .65">
+<rect x="21.27" y="58" width="60.96" height="13.65"/>
+<rect x="50.5" y="4.35" width="31.73" height="27.65"/>
+</g>
+<g fill="#e87b4622" stroke="#c3582b"><rect x="11.85" y="-5.1" width="5.6" height="86.2"/><rect x="79.9" y="-5.1" width="5.6" height="86.2"/></g>
+<rect x="13.5" y="32" width="70" height="26" rx="2.55" fill="white" fill-opacity=".92" stroke="#122d33" stroke-width=".42"/>
+<g id="pins" stroke-width=".2" stroke="#907129" fill="#fffdf8"></g>
+<g stroke="#536970" fill="#e4eaec">
+<rect x="11.1" y="37.5" width="11.55" height="15" rx=".45"/>
+<rect x="77.1" y="40.53" width="7.58" height="8.94" rx=".55"/>
+<rect x="26.8" y="35.54" width="23.5" height="5.9"/>
+<circle cx="79.96" cy="36.96" r="1.25"/><circle cx="79.96" cy="53.16" r="1.25"/>
+</g>
+<path d="M27.5 0H75V19H49V35.54H28V19H27.5Z" fill="#f3b64c" fill-opacity=".42" stroke="#ad610b" stroke-dasharray="1 .7"/>
+<text x="51" y="11" text-anchor="middle">Flex cable area</text>
+<text class="num" x="49" y="49" text-anchor="middle">70 × 26</text>
+<text x="51.75" y="66" text-anchor="middle">Wire exit area</text>
+<path d="M11 45H-6M85 45H92M13.5 58V86M0 76V86M0 84H13.5M83.5 58H101M98 58V76M96 76H101M0 -7V-12M121 -7V-12M0 -10H121M125 0H133M125 76H133M130 0V76"/>
+<text class="num" x="-7.5" y="46.3" text-anchor="end">HDMI</text>
+<text class="num" x="93.5" y="46.3">USB-C</text>
+<text class="num" x="6.75" y="82.8" text-anchor="middle">13.5</text>
+<text class="num" x="100" y="68">18</text>
+<text class="num" x="60.5" y="-11.3" text-anchor="middle">121</text>
+<text class="num" x="132" y="39">76</text>
+<path d="M35.5 94H85.5M35.5 92V96M85.5 92V96" stroke-width=".45"/>
+<text class="num" x="60.5" y="92" text-anchor="middle">50 mm</text>
+</g></svg>
+<h2>Check the hardware before printing the frame</h2><ol><li>The dark rectangle is the panel. The orange strips are the rails. Route the flex between them at the top. Position the PCB 13.5 mm from the left edge of the panel and 18 mm from the bottom edge.</li>
+<li>Use temporary spacers to hold the PCB underside 10.2 mm above the panel back. Check the 48 mm flex. If it pulls tight, increase pcb_y by 1 to 2 mm in OpenSCAD and reprint both rails.</li>
+<li>Green zones show the checked side exits for right-angle headers with usb_gpio.stl. On the flex side, only the segment near USB was checked. Keep upright pins and sharp solder tails clear of the cable.</li>
+</ol>
+<div class="note"><strong>Plug body allowances are 24 x 14 mm for HDMI and 16 x 10 mm for USB-C.</strong> Check angled plugs, oversized housings and adapters separately. The design has not yet been physically tested.</div>
+<footer><span>REAR VIEW / SCALE 1 : 1</span><span>A4 / mm</span></footer>
+</section>
+<script>
+for(const y of [33.57,56.43])for(let i=0;i<24;i++){
+ const c=document.createElementNS("http://www.w3.org/2000/svg","circle");
+ c.setAttribute("cx",22.54+2.54*i);c.setAttribute("cy",y);c.setAttribute("r",.5);document.querySelector("#pins").append(c)}
+</script></html>
