@@ -33,8 +33,8 @@ svg{display:block;width:176mm;height:121mm;margin:3mm 0 0}svg text{font:3.3px Ar
 <p class="small">Rear view of the 121 x 76 x 3 mm panel. Keep HDMI on the left, USB-C on the right and the flex cable at the top.</p>
 <div class="row hero"><img src="../preview/rear.png" alt="Rear view with the flex cable at the top">
 <div class="params"><b>Print plate.stl once</b>
-<p>PLA   /   0.4 mm nozzle<br>0.20 mm layers, 3 walls, 15% infill<br>No supports. Keep the layout.</p><p>A1 mini estimate: 44 min, 15.55 g</p><p>Optional clip test: trial.stl (1.48 g)<br>Leave the test pieces out.</p></div></div>
-<h2>Identify the two rails</h2><p>Point the three slots in each rail toward the flex cable. The HDMI rail has wide, flat lips. The USB rail has narrow, stepped lips. Face the board grooves inward. Clear any stringing and try the test clip with its ramp facing out.</p>
+<p>PLA   /   0.4 mm nozzle<br>0.20 mm layers, 3 walls, 15% infill<br>No supports. Keep the layout.</p><p>A1 mini estimate: 46 min, 15.67 g</p><p>Fit test first: fit.stl (17 min, 3.57 g)<br>Leave the test pieces out.</p></div></div>
+<h2>Fit test and orientation</h2><p><strong>Print fit.stl first.</strong> Four spring pads on the long edges grip the display with about 0.10 mm preload each. The hooks engage 2.20 mm. fit.stl is the left end of the bezel with two pads, two sockets and one hook. Press the left end of the display in face down from the back and support the right end on a 1.4 mm shim. Both pads should hold it without rattle or bowing. Face the hook tip outward and press until its shoulder returns into the side window. Point the three slots in each rail toward the flex cable. The HDMI rail has wide, flat lips and the USB rail has narrow, stepped lips. The grooves face each other.</p>
 <h2>Assembly</h2><ol><li>Disconnect power and external cables. Lay the bezel face down on a clean, soft pad with the long cable guard at the top. Lower the display face down into the bezel. Let the flex curve gently through the wide recess.</li>
 <li>Leave the flex disconnected. Support the PCB and slide each rail horizontally over its short end until all four corners sit in the grooves. Do not bend the grooves open or press on the glass.</li>
 <li>Align all four hooks with their sockets. Keep the flex free. Press the feet down a little at a time, alternating sides. Check each latch window. Once all hooks return, insert the flex in its original orientation and lock it. Never pull it taut.</li>
@@ -82,7 +82,7 @@ svg{display:block;width:176mm;height:121mm;margin:3mm 0 0}svg text{font:3.3px Ar
 <li>Use temporary spacers to hold the PCB underside 10.2 mm above the panel back. Check the 48 mm flex. If it pulls tight, increase pcb_y by 1 to 2 mm in OpenSCAD and reprint both rails.</li>
 <li>Green zones show the checked side exits for right-angle headers with usb_gpio.stl. On the flex side, only the segment near USB was checked. Keep upright pins and sharp solder tails clear of the cable.</li>
 </ol>
-<div class="note"><strong>Plug body allowances are 24 x 14 mm for HDMI and 16 x 10 mm for USB-C.</strong> Check angled plugs, oversized housings and adapters separately. The design has not yet been physically tested.</div>
+<div class="note"><strong>Plug body allowances are 24 x 14 mm for HDMI and 16 x 10 mm for USB-C.</strong> Check angled plugs, oversized housings and adapters separately. Confirm pad grip and hook force with a physical fit test.</div>
 <footer><span>REAR VIEW / SCALE 1 : 1</span><span>A4 / mm</span></footer>
 </section>
 <script>
