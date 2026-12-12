@@ -112,7 +112,9 @@ $GW build.tcl hdmi     # HDMI，  输出 impl/pnr/pcae_hdmi.fs
 
 `pcae.gprj` 是 5 寸屏版的 IDE 工程。屏的数据线用到 54–56 脚，在 IDE 里要把 Project → Configuration → Dual-Purpose Pin 的 SSPI 和 MSPI 勾成普通 IO（`build.tcl` 已经设置）。
 
-板载调试器是两个 FTDI 通道，JTAG 是 “USB Debugger A”。`programmer_cli` 不带 `--location` 会连到串口通道然后卡死，位置号用 `programmer_cli.exe --scan-cables` 查（这台机器是 529）。
+板载调试器是两个 FTDI 通道，JTAG 是 “USB Debugger A”。`programmer_cli` 不带 `--location` 会连到串口通道然后卡死，`program.sh` 会用 `programmer_cli.exe --scan-cables` 自动读位置号，换 USB 口位置号会变。
+
+通过板载调试器写 Flash 会随机失败：写入能走完，但芯片从 Flash 启动时报 CRC 错误，原来的设计也没了。2026-12-12 实测是接后置 USB 口、第 5 次才写成功。所以 `program.sh flash` 会重复写入，直到状态码里出现 DONE。脚本用操作码 5（擦除、写入），因为 Tang Nano 9K 不支持操作码 6（带校验）。保持默认的 2.5 MHz，更低的 JTAG 速率几分钟才走一个百分点；写入中途不要杀掉编程器，否则调试器要重新插拔 USB 才能恢复。
 
 ## 验证
 
@@ -130,7 +132,7 @@ HDMI 版没有在显示器上确认过。仿真到 `pcae_core` 的 RGB888 输出
 
 ## 屏幕时序
 
-屏的具体型号没有确认。这里用的是 800×480 屏常见的 DE 模式时序，管脚照搬 Sipeed 的 `lcd_led` 示例。2026-12-12 在实物上确认：写入 Flash 后 5 寸屏画面正常，S1/S2 切换 Seed 正常。
+屏的具体型号没有确认。这里用的是 800×480 屏常见的 DE 模式时序，管脚照搬 Sipeed 的 `lcd_led` 示例。2026-12-12 在实物上确认：5 寸屏画面正常，S1/S2 切换 Seed 正常；写入 Flash 后断电，用充电宝供电能自行启动 PCAE。
 
 | | 有效 | 前沿 | 同步 | 后沿 | 总计 |
 | --- | --- | --- | --- | --- | --- |

@@ -112,7 +112,9 @@ $GW build.tcl hdmi     # HDMI,       output impl/pnr/pcae_hdmi.fs
 
 `pcae.gprj` is the IDE project for the LCD build. The LCD data bus uses pins 54–56, so in the IDE set SSPI and MSPI to regular IO under Project → Configuration → Dual-Purpose Pin (`build.tcl` already does).
 
-The on-board debugger exposes two FTDI channels and JTAG is "USB Debugger A". Without `--location`, `programmer_cli` attaches to the UART channel and hangs. `programmer_cli.exe --scan-cables` lists the location (529 on this machine).
+The on-board debugger exposes two FTDI channels and JTAG is "USB Debugger A". Without `--location`, `programmer_cli` attaches to the UART channel and hangs. `program.sh` reads the location from `programmer_cli.exe --scan-cables`; it changes with the USB port.
+
+Flash writes through the on-board debugger fail at random: the write finishes, but the chip then reports a CRC error when it boots from flash and the old design is gone. On 2026-12-12 the working write came on the fifth attempt, from a rear USB port. `program.sh flash` therefore repeats the write until the status code shows DONE. It uses operation 5 (erase, program) because the Tang Nano 9K does not support operation 6 (with verify). Keep the default 2.5 MHz, since lower JTAG speeds take minutes per percent, and do not kill the programmer mid-write, or the debugger needs a USB replug.
 
 ## Verification
 
@@ -130,7 +132,7 @@ The HDMI build has not been confirmed on a monitor. Simulation stops at the RGB8
 
 ## LCD timing
 
-The exact panel model has not been identified. The build uses common DE-mode timing for 800×480 panels, with the pins of the Sipeed `lcd_led` example. Confirmed on the board on 2026-12-12: after writing the flash the 5-inch LCD shows a good picture and S1/S2 change the seed.
+The exact panel model has not been identified. The build uses common DE-mode timing for 800×480 panels, with the pins of the Sipeed `lcd_led` example. Confirmed on the board on 2026-12-12: the 5-inch LCD shows a good picture, S1/S2 change the seed, and after a flash write the board starts PCAE on its own from a USB power bank.
 
 | | Active | Front porch | Sync | Back porch | Total |
 | --- | --- | --- | --- | --- | --- |
