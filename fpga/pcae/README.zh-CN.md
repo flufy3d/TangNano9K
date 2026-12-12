@@ -114,7 +114,7 @@ $GW build.tcl hdmi     # HDMI，  输出 impl/pnr/pcae_hdmi.fs
 
 板载调试器是两个 FTDI 通道，JTAG 是 “USB Debugger A”。`programmer_cli` 不带 `--location` 会连到串口通道然后卡死，`program.sh` 会用 `programmer_cli.exe --scan-cables` 自动读位置号，换 USB 口位置号会变。
 
-通过板载调试器写 Flash 会随机失败：写入能走完，但芯片从 Flash 启动时报 CRC 错误，原来的设计也没了。2026-12-12 实测是接后置 USB 口、第 5 次才写成功。所以 `program.sh flash` 会重复写入，直到状态码里出现 DONE。脚本用操作码 5（擦除、写入），因为 Tang Nano 9K 不支持操作码 6（带校验）。保持默认的 2.5 MHz，更低的 JTAG 速率几分钟才走一个百分点；写入中途不要杀掉编程器，否则调试器要重新插拔 USB 才能恢复。
+通过板载调试器写 Flash 大多数时候会失败（成功率约 6%），和 USB 口、线、比特流都无关。`program.sh flash` 会重复写入直到状态码出现 DONE，一般要 10 到 20 次。不要用操作码 6（带校验），不要改 JTAG 速率，写入中途不要杀掉编程器。实测数据和已知原因见 [../FLASHING.md](../FLASHING.md#中文)。
 
 ## 验证
 

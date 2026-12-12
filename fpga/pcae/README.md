@@ -114,7 +114,7 @@ $GW build.tcl hdmi     # HDMI,       output impl/pnr/pcae_hdmi.fs
 
 The on-board debugger exposes two FTDI channels and JTAG is "USB Debugger A". Without `--location`, `programmer_cli` attaches to the UART channel and hangs. `program.sh` reads the location from `programmer_cli.exe --scan-cables`; it changes with the USB port.
 
-Flash writes through the on-board debugger fail at random: the write finishes, but the chip then reports a CRC error when it boots from flash and the old design is gone. On 2026-12-12 the working write came on the fifth attempt, from a rear USB port. `program.sh flash` therefore repeats the write until the status code shows DONE. It uses operation 5 (erase, program) because the Tang Nano 9K does not support operation 6 (with verify). Keep the default 2.5 MHz, since lower JTAG speeds take minutes per percent, and do not kill the programmer mid-write, or the debugger needs a USB replug.
+Flash writes through the on-board debugger fail most of the time (about 6% succeed), whatever the USB port, cable or bitstream. `program.sh flash` repeats the write until the status code shows DONE, typically 10 to 20 attempts. Do not use operation 6 (with verify), do not change the JTAG frequency, and do not kill the programmer mid-write. The measurements and what is known about the cause are in [../FLASHING.md](../FLASHING.md).
 
 ## Verification
 

@@ -9,13 +9,13 @@
 #
 # Flash writes through the on-board debugger fail at random: the write "finishes" but
 # the chip then reports a CRC error booting from flash. So a flash write is repeated
-# until the status code shows DONE (up to TRIES times). Notes:
+# until the status code shows DONE (up to TRIES times; it took 10 to 21 on 2026-12-12, see ../FLASHING.md). Notes:
 #   - use operation 5 (erase, program); the Tang Nano 9K does not support 6 (with verify)
 #   - keep the default 2.5 MHz; lower JTAG speeds take minutes per percent
 #   - never kill programmer_cli mid-write: the debugger then needs a USB replug
 set -e
 GOWIN="${GOWIN:-/d/Tools/Gowin/Gowin_V1.9.12.04_x64}"
-TRIES="${TRIES:-10}"
+TRIES="${TRIES:-40}"
 TARGET=lcd; FLASH=0
 for a in "$@"; do case "$a" in lcd|hdmi) TARGET="$a";; flash) FLASH=1;; esac; done
 FS="$(cygpath -m "$(cd "$(dirname "$0")" && pwd)/impl/pnr/pcae_$TARGET.fs")"
