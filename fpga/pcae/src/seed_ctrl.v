@@ -226,14 +226,12 @@ module seed_ctrl #(
     reg [5:0]  px, py;              // place in the tile
     reg [3:0]  tx;
     reg [2:0]  ty;
-    reg [4:0]  ox, oy;              // the tile's glider: corner,
+    reg [4:0]  ox, oy;              // the tile's glider: corner (less 11 if above 20),
     reg [2:0]  ori;                 //   transposed, rows turned over, columns turned over
     wire       forced = orbs ? (tx == {1'b0, h0[14:12]} && ty == {1'b0, h0[16:15]})
                              : (x[8:4] == {1'b0, h0[15:12]} && y[7:4] == {1'b0, h0[18:16]});
-    wire [4:0] oxc = (ox > 5'd20) ? ox - 5'd11 : ox;
-    wire [4:0] oyc = (oy > 5'd20) ? oy - 5'd11 : oy;
-    wire [6:0] lx = {1'b0, px} - {2'b0, oxc};
-    wire [6:0] ly = {1'b0, py} - {2'b0, oyc};
+    wire [6:0] lx = {1'b0, px} - {2'b0, ox};
+    wire [6:0] ly = {1'b0, py} - {2'b0, oy};
     wire       inside = !lx[6] && lx < 7'd20 && !ly[6] && ly < 7'd20;
     wire [4:0] fx5 = ori[2] ? 5'd19 - lx[4:0] : lx[4:0];
     wire [4:0] fy5 = ori[1] ? 5'd19 - ly[4:0] : ly[4:0];
@@ -368,7 +366,9 @@ module seed_ctrl #(
                 v  <= s[21:16];
                 on <= lenia ? ({1'b0, s[31:24]} < dens) || forced :
                               ({1'b0, s[31:24]} < dens) && (!region || (xf >= xth && yf >= yth));
-                ox <= s[20:16]; oy <= s[15:11]; ori <= s[10:8];
+                ox <= (s[20:16] > 5'd20) ? s[20:16] - 5'd11 : s[20:16];
+                oy <= (s[15:11] > 5'd20) ? s[15:11] - 5'd11 : s[15:11];
+                ori <= s[10:8];
                 st <= S_MOD;
             end
             S_MOD: begin

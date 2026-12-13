@@ -72,7 +72,8 @@ module ca_engine #(
     // The family only changes between worlds. A copy of its own keeps the long way from where it
     // is decoded out of the engine's paths.
     reg [2:0] fam_r = 0;
-    always @(posedge clk) fam_r <= fam;
+    reg [1:0] k1_r = 0, k2_r = 0;
+    always @(posedge clk) begin fam_r <= fam; k1_r <= k1; k2_r <= k2; end
     wire is_tug  = fam_r[2] && !fam_r[0];
     wire is_topo = fam_r[2] &&  fam_r[0];
     localparam [AW-1:0] CEN_START = W + 2;         // p value whose tick loads the first centre
@@ -182,11 +183,14 @@ module ca_engine #(
     reg [2:0] fld1;
     wire      up_down = qy > {qx, 1'b0}, sideways = qx > {qy, 1'b0};
     wire [2:0] away = up_down ? {qb, 2'b00} : sideways ? {~qr, 2'b10} : {~qr, qb ~^ qr, 1'b1};
+    // (what it depends on only changes on a tick, and ticks are at least two clocks apart)
+    reg  [2:0] fld0;
+    always @(posedge clk) fld0 <= fp ? away : (fx ? hx : 3'd0) + (fy ? hy : 3'd0);
     always @(posedge clk) if (ph) begin
         if (!run) begin
             qx <= W / 2 - 1; qy <= H / 2 - 1; qr <= 1'b0; qb <= 1'b0;
         end else if (p == CEN_START || cen) begin
-            fld1 <= fp ? away : (fx ? hx : 3'd0) + (fy ? hy : 3'd0);
+            fld1 <= fld0;
             if (!qr) begin
                 if (qx == 0) qr <= 1'b1; else qx <= qx - 9'd1;
             end else if (qx == W / 2 - 1) begin
@@ -291,7 +295,7 @@ module ca_engine #(
     // ------------------------------------------------------------ S4: rule
     wire       bhit = bmask[cnt];           // cnt <= 8
     wire       shit = smask[scnt];
-    wire [4:0] heal = (infc >> k1) + (illc >> k2);
+    wire [4:0] heal = (infc >> k1_r) + (illc >> k2_r);
     wire [7:0] inf  = tot[9:3] + inc;
     reg  [5:0] nv;
     always @* begin

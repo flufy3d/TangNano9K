@@ -1,8 +1,8 @@
 // RGB888 + sync -> 3 TMDS data lanes + clock lane (DVI signalling over the HDMI connector).
 // Gowin primitives: OSER10 (10:1 serialiser) and ELVDS_OBUF (emulated LVDS pair).
 module hdmi_out (
-    input  wire        clk_pix,     // 74.25 MHz
-    input  wire        clk_5x,      // 371.25 MHz
+    input  wire        clk_pix,     // pixel clock (74.25 MHz for 720p)
+    input  wire        clk_5x,      // five times that
     input  wire        rst,
     input  wire [23:0] rgb,
     input  wire        de,

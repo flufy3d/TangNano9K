@@ -9,6 +9,7 @@ module tb_core2;
     parameter W = 400, H = 240;
     parameter H_ACT = 800, H_FP = 210, H_SYNC = 20, H_BP = 26;
     parameter V_ACT = 480, V_FP = 22, V_SYNC = 10, V_BP = 13;
+    parameter X_OFF = 0, SYNC_POS = 0;
     reg clk = 0; always #5 clk = ~clk;
     wire #2.5 clk_p = clk;                    // a quarter clock late
     reg rst = 1; initial #100 rst = 0;
@@ -36,7 +37,8 @@ module tb_core2;
     always @(posedge clk) if (gen_stb) $display("hash %0d %08x", gen_no, gen_hash);
     wire [5:0] led_n; wire [23:0] rgb; wire pclk, de, hs, vs; wire [1:0] dith;
     pcae2_core #(.W(W), .H(H), .H_ACT(H_ACT), .H_FP(H_FP), .H_SYNC(H_SYNC), .H_BP(H_BP),
-                 .V_ACT(V_ACT), .V_FP(V_FP), .V_SYNC(V_SYNC), .V_BP(V_BP), .BOOT_SEED(SEED)) dut (
+                 .V_ACT(V_ACT), .V_FP(V_FP), .V_SYNC(V_SYNC), .V_BP(V_BP), .X_OFF(X_OFF), .SYNC_POS(SYNC_POS),
+                 .BOOT_SEED(SEED)) dut (
         .clk(clk), .rst(rst | boot_wait), .btn_prev_n(1'b1), .btn_next_n(1'b1), .led_n(led_n),
         .pclk(pclk), .rgb(rgb), .de(de), .hs(hs), .vs(vs), .dith(dith),
         .x_prev(1'b0), .x_next(1'b0), .x_again(1'b0), .x_ovr(OVR != 0), .x_rule(RULE), .cur_seed(), .gen_stb(gen_stb), .gen_no(gen_no), .gen_hash(gen_hash),

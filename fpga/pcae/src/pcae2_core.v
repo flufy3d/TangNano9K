@@ -1,6 +1,7 @@
 // PCAE core, second generation: the cell grid lives in the PSRAM.
 //
-// W x H cells (400 x 240), one 32-bit PSRAM word per cell, shown 2x on an 800 x 480 raster.
+// W x H cells (400 x 240), one 32-bit PSRAM word per cell, shown 2x on an 800 x 480 raster
+// (or as 800 x 480 in a wider one, X_OFF pixels in from the left, with black beside it).
 // `clk` is the memory clock, twice the pixel clock; video is produced on every other clock.
 //
 // The grid exists twice. A generation reads the front copy row by row into a row buffer,
@@ -26,6 +27,7 @@ module pcae2_core #(
     parameter W = 400, H = 240,
     parameter H_ACT = 800, H_FP = 210, H_SYNC = 20, H_BP = 26,
     parameter V_ACT = 480, V_FP = 22,  V_SYNC = 10, V_BP = 13,
+    parameter X_OFF = 0,                                   // black pixels left of the picture (even)
     parameter SYNC_POS = 0,                                // 1: active-high sync
     parameter [31:0] BOOT_SEED = 32'd0
 ) (
@@ -83,6 +85,15 @@ module pcae2_core #(
         hcnt <= h_end ? 11'd0 : hcnt + 11'd1;
         if (h_end) vcnt <= (vcnt == V_TOT - 1) ? 10'd0 : vcnt + 10'd1;
     end
+    // gx: the fetch coordinate within the picture
+    wire [10:0] gx;
+    generate if (X_OFF == 0) begin : g_gx0
+        assign gx = hcnt;
+    end else begin : g_gx
+        reg [10:0] gxc = 11'd0 - X_OFF;
+        always @(posedge clk) if (pe) gxc <= h_end ? 11'd0 - X_OFF : gxc + 11'd1;
+        assign gx = gxc;
+    end endgenerate
     wire v_act = (vcnt < V_ACT);
     always @(posedge clk) if (pe) begin
         de <= v_act && (hcnt >= LAT - 1) && (hcnt < H_ACT + LAT - 1);
@@ -205,7 +216,11 @@ module pcae2_core #(
     reg  [7:0] prow = 0;
     wire [8:0] len_row;
     wire [8:0] len_ahead = ry - len_row;
-    wire       need_in = pass_run && (eng_sel[1] ? (ry < H + 26) && (len_ahead < 9'd32)
+    // Registered: it may be a clock behind ry, so it asks for a row only while fewer than 31
+    // are held, and the one row it can then be late by still fits.
+    reg        len_need = 0;
+    always @(posedge clk) len_need <= (ry < H + 26) && (len_ahead < 9'd31);
+    wire       need_in = pass_run && (eng_sel[1] ? len_need
                                                  : (ry < H) && !(in_ok && in_row == ry[7:0]));
     // `go` is decided one clock ahead, from what the tick just taken is about to change:
     // the read position wrapping into the next row, the output buffer filling up.
@@ -305,10 +320,15 @@ module pcae2_core #(
     wire [7:0]  tone_w = (|v3_w[17:16]) ? 8'd255 : v3_w[15:8];
     reg [7:0] line_mem [0:1023] /* synthesis syn_ramstyle = "block_ram" */;
     reg [7:0] line_q;
+    reg       lm_we = 0;                // a clock between the memory and the store
+    reg [9:0] lm_a;
+    reg [7:0] lm_d;
     always @(posedge clk) begin
-        if (m_rvalid && xf_kind == K_DISP)
-            line_mem[{xf_row[0], xf_x}] <= is_gs ? tone_w : is_len ? m_rdata[7:0] : {2'b0, m_rdata[5:0]};
-        line_q <= line_mem[{vcnt[1], hcnt[9:1]}];
+        lm_we <= m_rvalid && xf_kind == K_DISP;
+        lm_a  <= {xf_row[0], xf_x};
+        lm_d  <= is_gs ? tone_w : is_len ? m_rdata[7:0] : {2'b0, m_rdata[5:0]};
+        if (lm_we) line_mem[lm_a] <= lm_d;
+        line_q <= line_mem[{vcnt[1], gx[9:1]}];
     end
 
     always @(posedge clk) begin
@@ -422,22 +442,30 @@ module pcae2_core #(
             4'hE: font = 15'b111_100_111_100_111;  default: font = 15'b111_100_111_100_100;
         endcase
     endfunction
-    wire [5:0]  tx = hcnt[10:5] - 6'd1;                 // digit index, 32-pixel pitch from x=32
+    wire [5:0]  tx = gx[10:5] - 6'd1;                   // digit index, 32-pixel pitch from x=32
     wire [6:0]  ty = vcnt[9:3] - 7'd4;                  // font row from y=32
-    reg  [3:0]  nib;                                    // a clock of its own: hcnt only moves every other clock
+    // What follows from the line alone is registered: it has settled long before the picture starts.
+    reg         ty_ok = 0, box_v = 0;
+    reg  [3:0]  ty3 = 0;                                // font row * 3
+    always @(posedge clk) begin
+        ty_ok <= (osd_cnt != 0) && (ty < 7'd5);
+        ty3   <= {ty[2:0], 1'b0} + ty[2:0];
+        box_v <= (osd_cnt != 0) && (vcnt >= 10'd24) && (vcnt < 10'd80);
+    end
+    reg  [3:0]  nib;                                    // a clock of its own: gx only moves every other clock
     always @(posedge clk) nib <= seed[{~tx[2:0], 2'b00} +: 4];
     wire [14:0] glyph = font(nib);
-    wire [3:0]  gbit = {ty[2:0], 1'b0} + ty[2:0] + {2'b0, hcnt[4:3]};   // row*3 + col
-    wire osd_px = (osd_cnt != 0) && (tx < 6'd8) && (ty < 7'd5) && (hcnt[4:3] != 2'd3) && glyph[4'd14 - gbit];
-    wire osd_box = (osd_cnt != 0) && (hcnt >= 11'd24) && (hcnt < 11'd288) && (vcnt >= 10'd24) && (vcnt < 10'd80);
+    wire [3:0]  gbit = ty3 + {2'b0, gx[4:3]};           // row*3 + col
+    wire osd_px = ty_ok && (tx < 6'd8) && (gx[4:3] != 2'd3) && glyph[4'd14 - gbit];
+    wire osd_box = box_v && (gx >= 11'd24) && (gx < 11'd288);
 
     reg [LAT-2:0] px_sr = 0, box_sr = 0, dim_sr = 0, in_sr = 0;
-    wire dim_now = grid && !cont && (hcnt[0] || vcnt[0]);   // the cell's last column and last line
+    wire dim_now = grid && !cont && (gx[0] || vcnt[0]);     // the cell's last column and last line
     always @(posedge clk) if (pe) begin
         px_sr  <= {px_sr[LAT-3:0], osd_px};
         box_sr <= {box_sr[LAT-3:0], osd_box};
         dim_sr <= {dim_sr[LAT-3:0], dim_now};
-        in_sr  <= {in_sr[LAT-3:0], hcnt < H_ACT};
+        in_sr  <= {in_sr[LAT-3:0], gx < 2 * W};
     end
 
     wire [23:0] half = {1'b0, pal_rgb[23:17], 1'b0, pal_rgb[15:9], 1'b0, pal_rgb[7:1]};

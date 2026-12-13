@@ -144,6 +144,11 @@ module gs_engine #(
     wire signed [15:0] k_s = {2'b0, k};
     wire signed [15:0] fc_w = f_s + gf0;
     wire signed [15:0] fk_w = f_s + gf0 + k_s + gk0;
+    // The place only changes on a tick and ticks are at least two clocks apart, so these are
+    // ready for the next tick; they keep the adders out of the path into the multipliers.
+    reg [13:0] fc_r;
+    reg [14:0] fk_r;
+    always @(posedge clk) begin fc_r <= fc_w[13:0]; fk_r <= fk_w[14:0]; end
     always @(posedge clk) if (ph) begin
         u_side <= pu1 + ml[31:16] + mr[31:16];
         u_diag <= pul + pur;
@@ -152,8 +157,8 @@ module gs_engine #(
         v_wme  <= $signed({1'b0, ml[15:0]}) - $signed({1'b0, mr[15:0]});
         uc1 <= m1[31:16];
         vc1 <= m1[15:0];
-        fc1 <= fc_w[13:0];
-        fk1 <= fk_w[14:0];
+        fc1 <= fc_r;
+        fk1 <= fk_r;
         v1  <= cen;
     end
 

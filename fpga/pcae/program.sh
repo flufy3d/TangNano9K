@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Load a bitstream into the Tang Nano 9K (run from Git Bash).
-#   ./program.sh [lcd|lcd2|hdmi|psram_test]   volatile SRAM load (gone after power-off)
-#   ./program.sh [lcd|lcd2|hdmi] flash   write the on-chip flash (replaces whatever boots today)
+#   ./program.sh [lcd|lcd2|hdmi|hdmi2|psram_test]   volatile SRAM load (gone after power-off)
+#   ./program.sh [lcd|lcd2|hdmi|hdmi2] flash   write the on-chip flash (replaces whatever boots today)
 #
 # The board's debugger shows up as two FTDI channels; JTAG is the first one. Its USB
 # location changes with the USB port, so it is read from --scan-cables unless LOCATION
@@ -17,7 +17,7 @@ set -e
 GOWIN="${GOWIN:-/d/Tools/Gowin/Gowin_V1.9.12.04_x64}"
 TRIES="${TRIES:-40}"
 TARGET=lcd; FLASH=0
-for a in "$@"; do case "$a" in lcd|lcd2|hdmi|psram_test) TARGET="$a";; flash) FLASH=1;; esac; done
+for a in "$@"; do case "$a" in lcd|lcd2|hdmi|hdmi2|psram_test) TARGET="$a";; flash) FLASH=1;; esac; done
 FS="$(cygpath -m "$(cd "$(dirname "$0")" && pwd)/impl/pnr/pcae_$TARGET.fs")"
 cd "$GOWIN/Programmer/bin"
 export PYTHONUNBUFFERED=1

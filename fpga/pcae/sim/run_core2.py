@@ -1,10 +1,12 @@
 """pcae2_core (grid in the PSRAM) against the model (needs iverilog):
 
-    python run_core2.py [full] [rule=<family>:<genome seed>[:wet][:full] | gs=F,K[,wind[,grad[,passes]]]
+    python run_core2.py [full] [wide] [rule=<family>:<genome seed>[:wet][:full] | gs=F,K[,wind[,grad[,passes]]]
                                | lenia=kernel,mu,isig,dt,init,count] [seed ...]
 
 By default a 200x120 world on a small raster, which takes a few minutes per seed; "full" runs the
-real 400x240 world on the real 800x480 raster, which takes the better part of an hour.
+real 400x240 world on the real 800x480 raster, which takes the better part of an hour. "wide"
+puts the picture in the middle of a wider raster with positive syncs, as the HDMI build has it
+(with "full": VESA 848x480).
 
 Checks, cell for cell and pixel for pixel: the initial soup, the grid after GENS generations and
 the video frame showing that generation. The PSRAM is two behavioural HyperRAM dies behind the
@@ -22,6 +24,7 @@ With lenia= they are Lenia worlds (HwLenia), the numbers as world.lenia_word() t
 import os, re, subprocess, sys
 
 FULL = "full" in sys.argv[1:]
+WIDE = "wide" in sys.argv[1:]
 RULE = next((a[5:] for a in sys.argv[1:] if a.startswith("rule=")), None)
 GS = next((a[3:] for a in sys.argv[1:] if a.startswith("gs=")), None)
 LENIA = next((a[6:] for a in sys.argv[1:] if a.startswith("lenia=")), None)
@@ -29,6 +32,11 @@ if FULL:
     T = dict(W=400, H=240, H_ACT=800, H_FP=210, H_SYNC=20, H_BP=26, V_ACT=480, V_FP=22, V_SYNC=10, V_BP=13)
 else:
     T = dict(W=200, H=120, H_ACT=400, H_FP=16, H_SYNC=8, H_BP=16, V_ACT=240, V_FP=4, V_SYNC=2, V_BP=4)
+XO = 0
+if WIDE:
+    XO = 24 if FULL else 12
+    T.update(dict(H_ACT=848, H_FP=16, H_SYNC=112, H_BP=112, V_FP=6, V_SYNC=8, V_BP=23) if FULL else
+             dict(H_ACT=424, H_FP=8, H_SYNC=8, H_BP=16), X_OFF=XO, SYNC_POS=1)
 W, H, S, HA, VA = T["W"], T["H"], 2, T["H_ACT"], T["V_ACT"]
 os.environ["PCAE_GRID"] = f"{W}x{H}"
 
@@ -73,7 +81,7 @@ GENS = 2
 
 
 def check(seed):
-    build = os.path.join(HERE, "sim_build", f"core2{'f' if FULL else ''}_{seed:x}" + (f"_{WORD:x}" if WORD else ""))
+    build = os.path.join(HERE, "sim_build", f"core2{'f' if FULL else ''}{'w' if WIDE else ''}_{seed:x}" + (f"_{WORD:x}" if WORD else ""))
     os.makedirs(build, exist_ok=True)
     out = os.path.join(build, "tb_core2.vvp")
     subprocess.check_call([IV, "-g2005", "-s", "tb_core2", "-o", out, f"-Ptb_core2.SEED={seed}", f"-Ptb_core2.GENS={GENS}"]
@@ -103,7 +111,7 @@ def check(seed):
     frame_no = int(re.search(r"frame counter (\d+)", log).group(1))
     fb = np.array([int(l, 16) for l in open(os.path.join(build, "frame.hex"))], dtype=np.uint32).reshape(VA, HA)
     got = np.stack([(fb >> 16) & 255, (fb >> 8) & 255, fb & 255], -1).astype(np.int32)
-    osd = np.zeros((VA, HA), bool); osd[24:80, 24:288] = True          # seed read-out area
+    osd = np.zeros((VA, HA), bool); osd[24:80, XO + 24:XO + 288] = True          # seed read-out area
     best = None
     for fr in (frame_no - 1, frame_no, frame_no + 1):                  # palette-cycle phase of that frame
         if RULE:                            # flow: the colours turn back by inc per generation
@@ -115,8 +123,9 @@ def check(seed):
             cells = palette_lut(P, fr)[g]
         ref = np.repeat(np.repeat(cells, S, 0), S, 1).astype(np.int32)
         if P["grid"]:
-            yy, xx = np.mgrid[0:VA, 0:HA]
+            yy, xx = np.mgrid[0:VA, 0:S * W]
             ref = np.where(((yy % S == S - 1) | (xx % S == S - 1))[..., None], ref >> 1, ref)
+        ref = np.pad(ref, ((0, 0), (XO, HA - S * W - XO), (0, 0)))         # black beside the picture
         bad = int(((got != ref).any(-1) & ~osd).sum())
         best = bad if best is None else min(best, bad)
     res["frame"] = best
@@ -137,8 +146,9 @@ def check_cont(seed, P, soup, build, log, grid):
     res["grid"] = int((grid("grid.hex") != w.words()).sum())
     fb = np.array([int(l, 16) for l in open(os.path.join(build, "frame.hex"))], dtype=np.uint32).reshape(VA, HA)
     got = np.stack([(fb >> 16) & 255, (fb >> 8) & 255, fb & 255], -1).astype(np.int32)
-    osd = np.zeros((VA, HA), bool); osd[24:80, 24:288] = True          # seed read-out area
+    osd = np.zeros((VA, HA), bool); osd[24:80, XO + 24:XO + 288] = True          # seed read-out area
     ref = np.repeat(np.repeat(w.image(), S, 0), S, 1).astype(np.int32)
+    ref = np.pad(ref, ((0, 0), (XO, HA - S * W - XO), (0, 0)))             # black beside the picture
     res["frame"] = int(((got != ref).any(-1) & ~osd).sum())
     print(f"seed {seed:#x} " + (f"Gray-Scott sym{P['sym']} dens{P['dens_gs']}" if GS else "Lenia")
           + f" pal{P['pstyle']}: mismatches {res}", flush=True)
@@ -146,7 +156,7 @@ def check_cont(seed, P, soup, build, log, grid):
 
 
 if __name__ == "__main__":
-    seeds = [int(a, 0) for a in sys.argv[1:] if a != "full" and not a.startswith(("rule=", "gs=", "lenia="))] or [0, 5, 4, 0x12]
+    seeds = [int(a, 0) for a in sys.argv[1:] if a not in ("full", "wide") and not a.startswith(("rule=", "gs=", "lenia="))] or [0, 5, 4, 0x12]
     ok = all([check(s) for s in seeds])
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
