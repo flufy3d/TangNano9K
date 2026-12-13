@@ -290,9 +290,15 @@ gw_sh build.tcl hdmi2 && ./program.sh hdmi2    # unplug the LCD cable first: it 
 - **Mode.** VESA 848×480 at 60 Hz (1088×517 in all, both syncs positive), DVI signalling. Its pixel clock is 33.75 MHz, the LCD build's, so the core runs on the same 67.5 MHz clock and the PSRAM keeps the clock phase that was measured on the board. The 800×480 picture sits in the middle with 24 black pixels on either side (`X_OFF` in `pcae2_core`). It is not 720p: with one clock for everything that would take the core to 74.25 MHz, which it does not reach. Computer monitors generally accept the mode; a television may not.
 - **Clocks.** The serialisers need 168.75 MHz and a fifth of it from the clock divider, and that takes the second PLL. This pixel clock has exactly the rate of the core's pixels (both come from the 27 MHz crystal) but an unknown phase. The pixels cross in `pix_xing`: four registers written in turn with one clock and read with the other, the read pointer set once from the synchronised write pointer. A register is read two to three pixels after it was written and one to two before it is written again.
 
-`hdmi2` takes 6059 logic cells (3903 LUT + 2072 ALU + 14 RAM16, 71%), 3803 registers (57%), 18 BSRAM, 7.5 DSP macros and both PLLs. Fmax 69.6 MHz for the 67.5 MHz clock (0.44 ns to spare) and 57.6 MHz for the 33.75 MHz pixel clock.
+`hdmi2` takes 6059 logic cells (3903 LUT + 2072 ALU + 14 RAM16, 71%), 3803 registers (57%), 18 BSRAM, 7.5 DSP macros and both PLLs. Fmax 67.8 MHz for the 67.5 MHz clock (0.06 ns to spare) and 61.1 MHz for the 33.75 MHz pixel clock.
 
 Its first build reached 64.5 MHz (19 endpoints short). What it took are register stages that change nothing that is computed, in both builds: the gradient terms of Gray-Scott a clock ahead of the multipliers; in `ca_engine` the place term of the turning mask a clock ahead and copies of `k1` and `k2`; the row and box of the seed read-out, which depend on the line alone; a clock between the PSRAM and the display line store; the corner of a Lenia glider corrected as it is taken; the three rule tables into registers of their own; and the Lenia "row wanted" flag, which now asks while fewer than 31 rows are held instead of 32, since it can be a clock late. With them `lcd2` is at 72.1 MHz (0.94 ns to spare), 5829 logic cells and 3677 registers.
+
+**Router setting 1, and a fault the timing analysis does not see.** `build.tcl` gives `hdmi2` router setting 1 (`-route_option 1`); the other builds keep 2. With setting 2 this design met the clock in the analysis (69.6 MHz, no setup or hold violation) and still computed Gray-Scott wrong on the board. On seed 0x12 with F 2233 and K 3631 the checksums left the model's between pass 66 and pass 72, on several other seeds from the first pass. Where they left differed from one load of the same bitstream to the next and from run to run. The classic rules, the table rules and Lenia were right in that same bitstream, generation for generation. Four other placer and router settings of the same netlist were right on the board (placer 2 with router 0 or 1, placer 0 or 3 with router 2), although the analysis puts all four below the clock, at 60.6 to 66.5 MHz.
+
+The cause was not found. The simulation of the same sources is right, also with the PSRAM's read delay changing from burst to burst. Between the failing routing and a passing one the block RAMs and the multipliers sit in the same places, and the analysis shows nothing on the paths that were looked at (clock enables of the multipliers, the Gray-Scott line store, the row buffers, hold times). The first wrong checksum fits none of the single faults that were tried against it: a column, a cell, a bit, a pipeline register, the first or last words of a burst. What is known: the fault belongs to one routing, touches Gray-Scott only, depends on the data, and varies from load to load.
+
+So for this design a clean timing report is not enough. A new `hdmi2` or `lcd2` bitstream is to be checked on the board: load it several times and compare at least 150 Gray-Scott passes after each load (`python sim/check_board.py --gs 2233,3631,1,0,1 -n 16 -t 2.5`). Every rebuild is a new routing: with router setting 1 the result changed when a `report_timing` line was added to the constraints file. The two bitstreams that passed the checks below are attached to the release `pcae-v2.0` of this repository.
 
 | Command | Checks | Result |
 | --- | --- | --- |
@@ -303,7 +309,16 @@ Its first build reached 64.5 MHz (19 endpoints short). What it took are register
 | `python sim/run_engine.py` | `ca_engine` alone after its register stages | 0 mismatches in all 83 |
 | `python sim/run_core.py lcd` | The v1 core, which shares `ca_engine` and `seed_ctrl` | Seeds 5 and 0x12: 0 mismatches on all four checks |
 
-Not checked: `hdmi2` and the rebuilt `lcd2` on the board (it was not connected to the PC when they were built; the flash holds the earlier `lcd2` build, which was checked there); the picture on a monitor (nobody has looked at either HDMI build on one); the TMDS encoder, the serialisers and the two PLLs, which are not simulated.
+On the board, the two bitstreams of the release (one board, at room temperature, 2026-12-13):
+
+| Check | `hdmi2` | `lcd2` |
+| --- | --- | --- |
+| The bitstream loaded 6 times; after each load 3 runs of 2.5 s of seed 0x12 as a Gray-Scott world (F 2233, K 3631, drift 1, one pass per generation), every pass's checksum | 0 wrong in 18 runs of 144 to 148 passes | 0 wrong in 18 runs of 147 to 151 passes |
+| `python sim/check_board.py --gs 2233,3631,1,0,1 -n 16 -t 2.5`: 16 seeds in a row with that rule | 0 wrong in 2366 passes | 0 wrong in 2402 passes |
+| `python sim/check_board.py -t 6 -n 12`: 12 seeds from the tables, three of each kind (a Gray-Scott generation is 5 passes) | 0 wrong in 2119 generations | 0 wrong in 1921 generations |
+| The picture | Through a USB HDMI capture device: it takes the 848×480 mode and shows the world in the middle with its black sides. Looked at, not compared pixel by pixel | Not looked at: the HDMI cable was on the shared pins |
+
+Not checked: a second board, and any temperature but the room's, which matters with a fault like the one above; a monitor or a television (the capture device only); the picture of the rebuilt `lcd2` on the LCD; the TMDS encoder, the serialisers and the two PLLs, which are not simulated. The flash still holds the earlier `lcd2` build.
 
 ## LCD timing
 

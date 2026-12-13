@@ -28,5 +28,7 @@ set_option -use_sspi_as_gpio 1
 set_option -use_mspi_as_gpio 1
 # The first-generation HDMI build (hdmi) has almost no margin at its 74.25 MHz (see the README).
 set_option -place_option 2
-set_option -route_option 2
+# hdmi2 takes router setting 1: what setting 2 makes of it passes the timing analysis and still
+# computes Gray-Scott wrong on the board (see "The same worlds on HDMI" in the README).
+if {$target eq "hdmi2"} { set_option -route_option 1 } else { set_option -route_option 2 }
 run all
