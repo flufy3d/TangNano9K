@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) · [FPGA experiments](fpga/README.md) · [Assembly guide and full-size template](docs/guide.en.pdf)
 
-This project collects FPGA experiments and hardware designs for the Sipeed Tang Nano 9K. The first design is a screwless frame for a **121 × 76 × 3 mm RGB LCD** with a 48 mm flex cable. FPGA experiments will live in [fpga/](fpga/).
+This project collects FPGA experiments and hardware designs for the Sipeed Tang Nano 9K. It holds two things so far: a screwless frame for a **121 × 76 × 3 mm RGB LCD** with a 48 mm flex cable, described on this page, and [PCAE](fpga/pcae/README.md), a cellular automata engine in pure RTL that shows a different world for every 32-bit seed on that LCD (or on HDMI): classic rules, newer discrete rules, Gray-Scott reaction-diffusion and Lenia. Ready-made PCAE bitstreams are attached to the [releases](https://github.com/flufy3d/TangNano9K/releases). FPGA experiments live in [fpga/](fpga/README.md).
 
 ![Rear view of the frame with the HDMI connector on the left, USB-C on the right, and the ribbon at the top](preview/rear.png)
 

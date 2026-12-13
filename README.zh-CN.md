@@ -2,7 +2,7 @@
 
 [English](README.md) · [FPGA 实验目录](fpga/README.md)
 
-这里存放 Tang Nano 9K 的 FPGA 实验和配套硬件设计。外壳设计已完成模型和切片检查，等待实物试装。每个新实验可在 `fpga/` 下单独建目录，保留 HDL、引脚约束、测试文件和板上观察结果。
+这里存放 Tang Nano 9K 的 FPGA 实验和配套硬件设计。目前有两部分：本页介绍的 RGB 屏外壳，已完成模型和切片检查，等待实物试装；以及 [PCAE](fpga/pcae/README.zh-CN.md)，一个纯 RTL 的元胞自动机引擎，每个 32 位 Seed 在这块屏（或 HDMI）上显示一个不同的世界：经典规则、新的离散规则、Gray-Scott 反应扩散和 Lenia。编好的 PCAE bitstream 附在 [Releases](https://github.com/flufy3d/TangNano9K/releases) 里。每个新实验在 `fpga/` 下单独建目录，保留 HDL、引脚约束、测试文件和板上观察结果。
 
 ## RGB 屏开放式外壳
 

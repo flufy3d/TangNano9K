@@ -4,7 +4,7 @@
 
 | Experiment | Summary |
 | --- | --- |
-| [`pcae/`](pcae/README.md) | Programmable cellular automata engine: 64-state cells, seeded worlds, 5-inch RGB LCD (HDMI 720p optional) |
+| [`pcae/`](pcae/README.md) ([中文](pcae/README.zh-CN.md)) | Programmable cellular automata engine: one world per 32-bit seed. The current builds, `lcd2` for the 5-inch RGB LCD and `hdmi2` for HDMI (848×480), keep a 400×240 grid in the PSRAM and run classic and newer discrete rules, Gray-Scott and Lenia (release `pcae-v2.1`). The first generation (`lcd`, `hdmi` at 720p) keeps 64-state cells in block RAM |
 
 Before writing a design to the on-chip flash, read [FLASHING.md](FLASHING.md): flash writes through the on-board debugger fail most of the time and need retries.
 
