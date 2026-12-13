@@ -14,6 +14,8 @@ The picture comes from the bit-exact software model in `model/gallery.py` at the
 | --- | --- |
 | S1 | Previous seed (hold to repeat) |
 | S2 | Next seed (hold to repeat) |
+| S1 or S2 held on (`lcd2`, `hdmi2`) | After 5 s the step is 0x10, after 10 s 0x100: the last hex digit, then the last two, stand still |
+| S1 and S2 together (`lcd2`, `hdmi2`) | Seed 0 after a quarter of a second; a random seed if both are still down after 2 s |
 | 6 LEDs | Low 6 bits of the seed |
 | Top-left of the screen | 8-digit hex seed, shown for 4 s after a change |
 
@@ -141,7 +143,7 @@ The next version moves the grid out of the block RAM into the 8 MB of PSRAM insi
 | 2 | Gray-Scott reaction-diffusion | `src/gs_rules.v` |
 | 3 | Lenia | `src/lenia_rules.v` |
 
-The seed still gives the palette and where the world starts. `lcd2` powers up on seed 2, a Gray-Scott world. `hdmi2` is the same design on the HDMI connector ([below](#the-same-worlds-on-hdmi-hdmi2)).
+The seed still gives the palette and where the world starts. `lcd2` powers up on seed 0, a world of the first kind; the first Gray-Scott world is seed 2. `hdmi2` is the same design on the HDMI connector ([below](#the-same-worlds-on-hdmi-hdmi2)).
 
 ```bash
 gw_sh build.tcl lcd2 && ./program.sh lcd2             # 400x240 world, grid in the PSRAM
@@ -155,6 +157,7 @@ gw_sh build.tcl psram_test && ./program.sh psram_test # memory self-test, report
 | `src/psram.v` | Burst controller for the two HyperRAM dies: 2^21 words of 32 bits, 1:1 clock at 67.5 MHz |
 | `src/row_xfer.v` | Moves one grid row between the PSRAM and a row buffer |
 | `src/pcae2_core.v` | Core: four copies of the grid, row buffers around the three engines, display line store, swap in the vertical blank |
+| `src/seed_keys.v` | The two buttons and their serial stand-ins to the seed: repeat, larger steps, seed 0, random seed |
 | `src/gs_engine.v` | Gray-Scott: one step per pass over the grid, 4 multipliers |
 | `src/lenia_engine.v`, `src/lenia_rom.v` | Lenia: the 27×27 convolution and the growth function, 32 rows of the grid in block RAM; the kernels, the bell curve and the glider |
 | `src/pcae2_sys.v` | What the two top levels share: PLL, PSRAM, the serial port, the three rule tables, the core |
@@ -164,7 +167,7 @@ gw_sh build.tcl psram_test && ./program.sh psram_test # memory self-test, report
 | `src/top_psram_test.v` | PSRAM self-test: all 8 MB at each of the 16 clock phases |
 | `model/v2/world.py`, `model/v2/gallery.py` | Draft model of the coming worlds. Of its rules the hardware has the classic ones, tug, topo, gaze, flow and wet, Gray-Scott (`HwGs`) and Lenia (`HwLenia`) |
 
-`lcd2` takes 5829 logic cells (3726 LUT + 2061 ALU + 7 RAM16, 68%), 3677 registers (55%), 18 of 26 BSRAM and 7.5 of the 10 DSP macros (12 MULT18X18, 2 MULT9X9, 1 MULTADDALU18X18); Fmax 72.1 MHz for the 67.5 MHz clock (twice the pixel clock). With the discrete rules alone it was 3034 logic cells, 1586 registers, 4 BSRAM and no DSP; the two continuous engines are [below](#gray-scott-and-lenia). A generation of a discrete rule takes about 7 ms: per row one read from the PSRAM, 400 engine ticks, one write.
+`lcd2` takes 5896 logic cells (3775 LUT + 2079 ALU + 7 RAM16, 69%), 3734 registers (56%), 18 of 26 BSRAM and 7.5 of the 10 DSP macros (12 MULT18X18, 2 MULT9X9, 1 MULTADDALU18X18); Fmax 74.9 MHz for the 67.5 MHz clock (twice the pixel clock). With the discrete rules alone it was 3034 logic cells, 1586 registers, 4 BSRAM and no DSP; the two continuous engines are [below](#gray-scott-and-lenia). A generation of a discrete rule takes about 7 ms: per row one read from the PSRAM, 400 engine ticks, one write.
 
 What the board taught us about the PSRAM (GW1NR-9 QN88P, two W955D8MBYA dies):
 
@@ -173,7 +176,9 @@ What the board taught us about the PSRAM (GW1NR-9 QN88P, two W955D8MBYA dies):
 - At 67.5 MHz the memory clock may run 1 to 7 sixteenths of a period late; all of those settings pass the self-test over the whole 8 MB, every time (109 full passes). The design uses 4. Read data is taken with the RWDS strobe on either clock edge and the two dies are re-aligned, so their delays need not match.
 - The on-board USB bridge keeps about 4 KB of serial data from before the port was opened and delivers that first. `sim/read_uart.ps1` drops it.
 
-`pcae2_sys` also talks over the USB serial port (115200 8N1): after every generation it sends `seed generation checksum`, and it takes `+` / `-` as presses of the next / previous button. `sim/check_board.py` uses that to compare the running board with the model.
+`pcae2_sys` also talks over the USB serial port (115200 8N1): after every generation it sends `seed generation checksum`, and it takes `+` / `-` as presses of the next / previous button, `Z` as seed 0 and `?` as a random seed. `sim/check_board.py` uses that to compare the running board with the model.
+
+**Buttons** (`src/seed_keys.v`). A press steps the seed by one; held, it repeats after 0.7 s, 7.5 times a second. Held for 5 s the step becomes 0x10 and held for 10 s 0x100. The low hex digits then stand still, and with them the kind of world, which is the seed's last two bits: holding S2 on a Gray-Scott world goes through Gray-Scott worlds. Both buttons down for a quarter of a second go to seed 0; still down after 2 s they go to a random seed, the state of a 32-bit shift register that never stops. After that nothing happens until both buttons are up, so the one let go last does not count as a press. Two buttons down for less than a quarter of a second do nothing: S1 and S2 pressed quickly one after the other do not lose the place.
 
 | Command | Checks | Result |
 | --- | --- | --- |
@@ -263,6 +268,7 @@ Cost in `lcd2`, each row a full build:
 | + Gray-Scott, four grid copies, tone palette | 4470 (+1436) | 2301 (+715) | 6 | 4 MULT18X18 | 70.6 MHz |
 | + Lenia | 5895 (+1425) | 3508 (+1207) | 18 | 12 MULT18X18, 2 MULT9X9, 1 MULTADDALU18X18 | 71.6 MHz |
 | + register stages for timing (see `hdmi2` below) | 5829 (-66) | 3677 (+169) | 18 | the same | 72.1 MHz |
+| + what the buttons do when held (`seed_keys`); Gray-Scott's copy of the rule kept by name | 5896 (+67) | 3734 (+57) | 18 | the same | 74.9 MHz |
 
 By module in the build of the row "+ Lenia" (synthesis counts): `lenia_engine` 946 registers, 762 ALU, 283 LUT, 11 BSRAM (8 rows store, 3 ROM); `gs_engine` 566, 408, 401, 2 BSRAM; `seed_ctrl` 464, 193, 721; `ca_engine` 393, 146, 655; `palette` 150, 165, 299. The first build of each engine missed the clock (54.7 and 42.6 MHz); what it took were register stages in the palette's fade, behind the bell ROM and the block RAM outputs, and local copies of the rule in each engine. The slack was then 0.84 ns.
 
@@ -290,15 +296,17 @@ gw_sh build.tcl hdmi2 && ./program.sh hdmi2    # unplug the LCD cable first: it 
 - **Mode.** VESA 848×480 at 60 Hz (1088×517 in all, both syncs positive), DVI signalling. Its pixel clock is 33.75 MHz, the LCD build's, so the core runs on the same 67.5 MHz clock and the PSRAM keeps the clock phase that was measured on the board. The 800×480 picture sits in the middle with 24 black pixels on either side (`X_OFF` in `pcae2_core`). It is not 720p: with one clock for everything that would take the core to 74.25 MHz, which it does not reach. Computer monitors generally accept the mode; a television may not.
 - **Clocks.** The serialisers need 168.75 MHz and a fifth of it from the clock divider, and that takes the second PLL. This pixel clock has exactly the rate of the core's pixels (both come from the 27 MHz crystal) but an unknown phase. The pixels cross in `pix_xing`: four registers written in turn with one clock and read with the other, the read pointer set once from the synchronised write pointer. A register is read two to three pixels after it was written and one to two before it is written again.
 
-`hdmi2` takes 6059 logic cells (3903 LUT + 2072 ALU + 14 RAM16, 71%), 3803 registers (57%), 18 BSRAM, 7.5 DSP macros and both PLLs. Fmax 67.8 MHz for the 67.5 MHz clock (0.06 ns to spare) and 61.1 MHz for the 33.75 MHz pixel clock.
+`hdmi2` takes 6109 logic cells (3935 LUT + 2090 ALU + 14 RAM16, 71%), 3860 registers (57%), 18 BSRAM, 7.5 DSP macros and both PLLs. Fmax 70.0 MHz for the 67.5 MHz clock (0.53 ns to spare) and 77.0 MHz for the 33.75 MHz pixel clock.
 
-Its first build reached 64.5 MHz (19 endpoints short). What it took are register stages that change nothing that is computed, in both builds: the gradient terms of Gray-Scott a clock ahead of the multipliers; in `ca_engine` the place term of the turning mask a clock ahead and copies of `k1` and `k2`; the row and box of the seed read-out, which depend on the line alone; a clock between the PSRAM and the display line store; the corner of a Lenia glider corrected as it is taken; the three rule tables into registers of their own; and the Lenia "row wanted" flag, which now asks while fewer than 31 rows are held instead of 32, since it can be a clock late. With them `lcd2` is at 72.1 MHz (0.94 ns to spare), 5829 logic cells and 3677 registers.
+Its first build reached 64.5 MHz (19 endpoints short). What it took are register stages that change nothing that is computed, in both builds: the gradient terms of Gray-Scott a clock ahead of the multipliers; in `ca_engine` the place term of the turning mask a clock ahead and copies of `k1` and `k2`; the row and box of the seed read-out, which depend on the line alone; a clock between the PSRAM and the display line store; the corner of a Lenia glider corrected as it is taken; the three rule tables into registers of their own; and the Lenia "row wanted" flag, which now asks while fewer than 31 rows are held instead of 32, since it can be a clock late. With them `lcd2` was at 72.1 MHz (0.94 ns to spare), 5829 logic cells and 3677 registers.
 
-**Router setting 1, and a fault the timing analysis does not see.** `build.tcl` gives `hdmi2` router setting 1 (`-route_option 1`); the other builds keep 2. With setting 2 this design met the clock in the analysis (69.6 MHz, no setup or hold violation) and still computed Gray-Scott wrong on the board. On seed 0x12 with F 2233 and K 3631 the checksums left the model's between pass 66 and pass 72, on several other seeds from the first pass. Where they left differed from one load of the same bitstream to the next and from run to run. The classic rules, the table rules and Lenia were right in that same bitstream, generation for generation. Four other placer and router settings of the same netlist were right on the board (placer 2 with router 0 or 1, placer 0 or 3 with router 2), although the analysis puts all four below the clock, at 60.6 to 66.5 MHz.
+One more thing of this kind came with the buttons' new functions. `gs_engine` keeps a copy of its rule close by, and the synthesiser dropped that copy for registers of `ca_engine` that hold the same bits, 6 ns of wire away; both builds then missed the clock (67.3 and 66.0 MHz). The copy now carries `syn_preserve`, and `lcd2` is at 74.9 MHz (1.47 ns to spare).
+
+**Placer and router settings of its own, and a fault the timing analysis does not see.** `build.tcl` gives `hdmi2` placer setting 3 and router setting 1; the other builds keep 2 and 2. They are found by trial: of seven combinations tried with the sources as they are, two met the clock (70.0 and 68.6 MHz; the others 61.1 to 66.6 MHz). Meeting the clock is not all, though. An earlier `hdmi2` (commit `05aa004`, placer 2, router 2) met it in the analysis (69.6 MHz, no setup or hold violation) and still computed Gray-Scott wrong on the board. On seed 0x12 with F 2233 and K 3631 the checksums left the model's between pass 66 and pass 72, on several other seeds from the first pass. Where they left differed from one load of the same bitstream to the next and from run to run. The classic rules, the table rules and Lenia were right in that same bitstream, generation for generation. Four other placer and router settings of the same netlist were right on the board (placer 2 with router 0 or 1, placer 0 or 3 with router 2), although the analysis puts all four below the clock, at 60.6 to 66.5 MHz.
 
 The cause was not found. The simulation of the same sources is right, also with the PSRAM's read delay changing from burst to burst. Between the failing routing and a passing one the block RAMs and the multipliers sit in the same places, and the analysis shows nothing on the paths that were looked at (clock enables of the multipliers, the Gray-Scott line store, the row buffers, hold times). The first wrong checksum fits none of the single faults that were tried against it: a column, a cell, a bit, a pipeline register, the first or last words of a burst. What is known: the fault belongs to one routing, touches Gray-Scott only, depends on the data, and varies from load to load.
 
-So for this design a clean timing report is not enough. A new `hdmi2` or `lcd2` bitstream is to be checked on the board: load it several times and compare at least 150 Gray-Scott passes after each load (`python sim/check_board.py --gs 2233,3631,1,0,1 -n 16 -t 2.5`). Every rebuild is a new routing: with router setting 1 the result changed when a `report_timing` line was added to the constraints file. The two bitstreams that passed the checks below are attached to the release `pcae-v2.0` of this repository.
+So for this design a clean timing report is not enough. A new `hdmi2` or `lcd2` bitstream is to be checked on the board: load it several times and compare at least 150 Gray-Scott passes after each load (`python sim/check_board.py --gs 2233,3631,1,0,1 -n 16 -t 2.5`). Every rebuild is a new routing: with router setting 1 the result changed when a `report_timing` line was added to the constraints file. The two bitstreams that passed the checks below are attached to the release `pcae-v2.1` of this repository. `pcae-v2.0` has those from before the buttons' new functions (commit `c21d419`: power-up seed 2, buttons that step and repeat only), which passed the same checks.
 
 | Command | Checks | Result |
 | --- | --- | --- |
@@ -308,21 +316,25 @@ So for this design a clean timing report is not enough. A new `hdmi2` or `lcd2` 
 | `sim/tb_xing.v` | `pix_xing` at 120 phases of the pixel clock and 6 moments of reset each: every pixel once and in order, and how long a register is steady around its read | 720 runs: steady at least 2 pixels before and 1 pixel after |
 | `python sim/run_engine.py` | `ca_engine` alone after its register stages | 0 mismatches in all 83 |
 | `python sim/run_core.py lcd` | The v1 core, which shares `ca_engine` and `seed_ctrl` | Seeds 5 and 0x12: 0 mismatches on all four checks |
+| `sim/tb_keys.v` | `seed_keys` alone with the times it has on the board: presses both ways and through zero, holds of 39 to 720 frames across both changes of step, two buttons for 3 and for 10 frames, for seed 0, for a random seed, let go one at a time, pressed again before both were up, and the serial stand-ins. Each time the seed and how often a world was built | All as expected |
+| `python sim/run_core2.py 5` and `wide gs=2233,3631,1,0,1 2` | The core with `seed_keys` in it | 0 mismatches on all four checks |
 
-On the board, the two bitstreams of the release (one board, at room temperature, 2026-12-13):
+On the board, the present builds (one board, at room temperature, 2026-12-13):
 
 | Check | `hdmi2` | `lcd2` |
 | --- | --- | --- |
-| The bitstream loaded 6 times; after each load 3 runs of 2.5 s of seed 0x12 as a Gray-Scott world (F 2233, K 3631, drift 1, one pass per generation), every pass's checksum | 0 wrong in 18 runs of 144 to 148 passes | 0 wrong in 18 runs of 147 to 151 passes |
-| `python sim/check_board.py --gs 2233,3631,1,0,1 -n 16 -t 2.5`: 16 seeds in a row with that rule | 0 wrong in 2366 passes | 0 wrong in 2402 passes |
-| `python sim/check_board.py -t 6 -n 12`: 12 seeds from the tables, three of each kind (a Gray-Scott generation is 5 passes) | 0 wrong in 2119 generations | 0 wrong in 1921 generations |
-| The picture | Through a USB HDMI capture device: it takes the 848×480 mode and shows the world in the middle with its black sides. Looked at, not compared pixel by pixel | Not looked at: the HDMI cable was on the shared pins |
+| The bitstream loaded several times; after each load 3 seeds as Gray-Scott worlds for 2.5 s each (F 2233, K 3631, drift 1, one pass per generation), every pass's checksum: `python sim/check_board.py --gs 2233,3631,1,0,1 -n 3 -t 2.5` | 6 loads: 0 wrong in 18 runs of 146 to 150 passes | 7 loads: 0 wrong in 21 runs of 148 to 152 passes |
+| `python sim/check_board.py --gs 2233,3631,1,0,1 -n 16 -t 2.5`: 16 seeds in a row with that rule | 0 wrong in 2359 passes | 0 wrong in 2399 passes |
+| `python sim/check_board.py -t 6 -n 12`: 12 seeds from the tables, three of each kind (a Gray-Scott generation is 5 passes) | 0 wrong in 2394 generations | 0 wrong in 2069 generations |
+| The power-up seed; `Z`; `?`, and `python sim/check_board.py -t 4 -n 4` on the four seeds after the random one | The first line after every load has seed 0; `Z` gives seed 0; after `?` (seed 0xCB7680E4) 0 wrong in 430 generations | The first line after every load has seed 0; `Z` gives seed 0; `?` four times gave four different seeds; after two of them (0x74F3FE42, 0xC96373F4) 0 wrong in 862 generations |
 
-Not checked: a second board, and any temperature but the room's, which matters with a fault like the one above; a monitor or a television (the capture device only); the picture of the rebuilt `lcd2` on the LCD; the TMDS encoder, the serialisers and the two PLLs, which are not simulated. The flash still holds the earlier `lcd2` build.
+In one of the `lcd2` runs a `+` from the PC had no effect: the world ran on, with its checksums right, for 347 passes more. 60 presses in a row after that all arrived. Whether the PC or the board lost the byte is not known.
+
+Not checked: the buttons themselves with what they now do when held or pressed together (that logic was driven in simulation and through the serial port, nobody has pressed them); the picture of either of these builds (the capture device was not connected); a second board, and any temperature but the room's, which matters with a fault like the one above; a monitor or a television; the TMDS encoder, the serialisers and the two PLLs, which are not simulated. The flash holds this `lcd2` bitstream since the night of 2026-12-13 (the write succeeded on the 20th try); started from it after the write, the chip came up on seed 0 and passed `check_board.py -t 6 -n 8` (0 wrong in 1690 generations) and 8 seeds with the Gray-Scott rule above (0 wrong in 1195 passes).
 
 ## LCD timing
 
-The exact panel model has not been identified. The build uses common DE-mode timing for 800×480 panels, with the pins of the Sipeed `lcd_led` example. Confirmed on the board on 2026-12-12: the 5-inch LCD shows a good picture, S1/S2 change the seed, and after a flash write the board starts PCAE on its own from a USB power bank. Since 2026-12-13 the flash holds the `lcd2` build with Gray-Scott and Lenia (the build of the row "+ Lenia", before the last register stages; the worlds are the same); the picture of the continuous worlds has not been confirmed here yet.
+The exact panel model has not been identified. The build uses common DE-mode timing for 800×480 panels, with the pins of the Sipeed `lcd_led` example. Confirmed on the board on 2026-12-12: the 5-inch LCD shows a good picture, S1/S2 change the seed, and after a flash write the board starts PCAE on its own from a USB power bank. Since 2026-12-13 the flash holds the `lcd2` build with Gray-Scott and Lenia (now the bitstream of the release `pcae-v2.1`); the picture of the continuous worlds has not been confirmed here yet.
 
 | | Active | Front porch | Sync | Back porch | Total |
 | --- | --- | --- | --- | --- | --- |

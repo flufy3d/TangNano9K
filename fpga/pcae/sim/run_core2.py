@@ -75,7 +75,7 @@ if LENIA:
 IV = os.environ.get("IVERILOG", r"C:\msys64\ucrt64\bin\iverilog.exe")
 VVP = os.environ.get("VVP", r"C:\msys64\ucrt64\bin\vvp.exe")
 PRIM = os.environ.get("GOWIN_PRIM", r"D:\Tools\Gowin\Gowin_V1.9.12.04_x64\IDE\simlib\gw1n\prim_sim.v")
-SRC = ["pcae2_core.v", "row_xfer.v", "psram.v", "seed_ctrl.v", "ca_engine.v", "gs_engine.v", "lenia_engine.v",
+SRC = ["pcae2_core.v", "seed_keys.v", "row_xfer.v", "psram.v", "seed_ctrl.v", "ca_engine.v", "gs_engine.v", "lenia_engine.v",
        "lenia_rom.v", "grid_ram.v", "palette.v"]
 GENS = 2
 

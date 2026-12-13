@@ -38,9 +38,12 @@ module gs_engine #(
 );
     localparam [9:0] CEN_START = W + 2;            // p value whose tick loads the first centre
 
-    // a copy of the rule close by: it comes a long way
-    reg [13:0] f = 0, k = 0;
-    reg [1:0]  wind = 0, grad = 0;
+    // a copy of the rule close by: it comes a long way. Kept by name, or the synthesiser takes the
+    // registers of another engine that hold the same bits, which are a long way off too.
+    reg [13:0] f = 0 /* synthesis syn_preserve = 1 */;
+    reg [13:0] k = 0 /* synthesis syn_preserve = 1 */;
+    reg [1:0]  wind = 0 /* synthesis syn_preserve = 1 */;
+    reg [1:0]  grad = 0 /* synthesis syn_preserve = 1 */;
     always @(posedge clk) begin f <= f_in; k <= k_in; wind <= wind_in; grad <= grad_in; end
 
     // ------------------------------------------------------------ control (as in ca_engine)

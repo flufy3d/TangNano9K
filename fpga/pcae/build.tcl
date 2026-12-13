@@ -10,7 +10,7 @@ set_device GW1NR-LV9QN88PC6/I5 -name GW1NR-9C
 if {$target eq "psram_test"} {
     add_file src/psram.v
 } elseif {$target eq "lcd2" || $target eq "hdmi2"} {
-    foreach f {pcae2_sys pcae2_core row_xfer psram seed_ctrl ca_engine gs_engine lenia_engine lenia_rom grid_ram palette
+    foreach f {pcae2_sys pcae2_core seed_keys row_xfer psram seed_ctrl ca_engine gs_engine lenia_engine lenia_rom grid_ram palette
                demo_rules gs_rules lenia_rules} { add_file src/$f.v }
 } else {
     foreach f {pcae_core seed_ctrl ca_engine grid_ram palette} { add_file src/$f.v }
@@ -27,8 +27,15 @@ set_option -output_base_name pcae_$target
 set_option -use_sspi_as_gpio 1
 set_option -use_mspi_as_gpio 1
 # The first-generation HDMI build (hdmi) has almost no margin at its 74.25 MHz (see the README).
-set_option -place_option 2
-# hdmi2 takes router setting 1: what setting 2 makes of it passes the timing analysis and still
-# computes Gray-Scott wrong on the board (see "The same worlds on HDMI" in the README).
-if {$target eq "hdmi2"} { set_option -route_option 1 } else { set_option -route_option 2 }
+# hdmi2 has its own placer and router settings: the ones that meet its clock with the sources as
+# they are. One earlier routing of it (router setting 2) passed the timing analysis and still
+# computed Gray-Scott wrong on the board, so a new bitstream is also checked there (see "The same
+# worlds on HDMI" in the README).
+if {$target eq "hdmi2"} {
+    set_option -place_option 3
+    set_option -route_option 1
+} else {
+    set_option -place_option 2
+    set_option -route_option 2
+}
 run all

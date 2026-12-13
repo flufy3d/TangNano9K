@@ -41,7 +41,7 @@ module tb_core2;
                  .BOOT_SEED(SEED)) dut (
         .clk(clk), .rst(rst | boot_wait), .btn_prev_n(1'b1), .btn_next_n(1'b1), .led_n(led_n),
         .pclk(pclk), .rgb(rgb), .de(de), .hs(hs), .vs(vs), .dith(dith),
-        .x_prev(1'b0), .x_next(1'b0), .x_again(1'b0), .x_ovr(OVR != 0), .x_rule(RULE), .cur_seed(), .gen_stb(gen_stb), .gen_no(gen_no), .gen_hash(gen_hash),
+        .x_prev(1'b0), .x_next(1'b0), .x_again(1'b0), .x_home(1'b0), .x_rand(1'b0), .x_ovr(OVR != 0), .x_rule(RULE), .cur_seed(), .gen_stb(gen_stb), .gen_no(gen_no), .gen_hash(gen_hash),
         .m_busy(m_busy), .m_start(m_start), .m_rw(m_rw), .m_addr(m_addr), .m_len(m_len),
         .m_wreq(m_wreq), .m_wdata(m_wdata), .m_rdata(m_rdata), .m_rvalid(m_rvalid)
     );

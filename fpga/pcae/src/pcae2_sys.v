@@ -3,9 +3,9 @@
 // LCD and the HDMI top levels (top_lcd2, top_hdmi2) both sit on this, so they show the same worlds.
 //
 // 400 x 240 cells; the grid lives in the PSRAM. S1 = previous seed, S2 = next seed (hold to
-// auto-repeat). The last two bits of the seed say what kind of world it is (DEMO): 0 a world of
+// auto-repeat, longer to go faster), both = seed 0, then a random seed (seed_keys). The last two bits of the seed say what kind of world it is (DEMO): 0 a world of
 // the v1 seed map, 1 one of the newer discrete rule families, 2 Gray-Scott, 3 Lenia. The board
-// starts with seed 2.
+// starts with seed 0.
 module pcae2_sys #(
     parameter DEMO = 1,             // 0: every seed takes its rule from the v1 seed map
     // the raster, in pixels of clk / 2 = 33.75 MHz; the 800 x 480 picture starts X_OFF pixels in
@@ -182,11 +182,12 @@ module pcae2_sys #(
     // the world is built only once the memory has been configured
     pcae2_core #(.H_ACT(H_ACT), .H_FP(H_FP), .H_SYNC(H_SYNC), .H_BP(H_BP),
                  .V_ACT(V_ACT), .V_FP(V_FP), .V_SYNC(V_SYNC), .V_BP(V_BP), .X_OFF(X_OFF), .SYNC_POS(SYNC_POS),
-                 .BOOT_SEED(DEMO != 0 ? 32'd2 : 32'd0)) u_core (
+                 .BOOT_SEED(32'd0)) u_core (
         .clk(clk), .rst(rst | boot_wait), .btn_prev_n(btn_prev_n), .btn_next_n(btn_next_n), .led_n(led_n),
         .pclk(pclk), .rgb(rgb), .de(de), .hs(hs), .vs(vs), .dith(dith),
         .x_prev(rx_stb && rx_byte == 8'h2D), .x_next(rx_stb && rx_byte == 8'h2B),
-        .x_again(x_again), .x_ovr(ovr_r), .x_rule(rule_r),
+        .x_again(x_again), .x_home(rx_stb && rx_byte == 8'h5A), .x_rand(rx_stb && rx_byte == 8'h3F),   // Z, ?
+        .x_ovr(ovr_r), .x_rule(rule_r),
         .cur_seed(cur_seed), .gen_stb(gen_stb), .gen_no(gen_no), .gen_hash(gen_hash),
         .m_busy(m_busy), .m_start(m_start), .m_rw(m_rw), .m_addr(m_addr), .m_len(m_len),
         .m_wreq(m_wreq), .m_wdata(m_wdata), .m_rdata(m_rdata), .m_rvalid(m_rvalid)

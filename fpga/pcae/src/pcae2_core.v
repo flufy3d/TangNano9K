@@ -44,12 +44,15 @@ module pcae2_core #(
     output reg  [1:0]  dith,            // 2x2 ordered-dither index of the pixel on rgb
 
     // remote control and check: a pulse on x_prev / x_next acts like a button press, x_again
-    // builds the current seed's world again, and while x_ovr is high a world takes its rule
+    // builds the current seed's world again, x_home goes to seed 0 and x_rand to a random seed
+    // (what the two buttons together do, see seed_keys), and while x_ovr is high a world takes its rule
     // from x_rule (the rule word of seed_ctrl) instead of the seed. After every generation gen_stb pulses with its number since the seed was loaded and a
     // checksum over its cells in raster order (gen_hash() in model/ca_core.py)
     input  wire        x_prev,
     input  wire        x_next,
     input  wire        x_again,
+    input  wire        x_home,
+    input  wire        x_rand,
     input  wire        x_ovr,
     input  wire [63:0] x_rule,
     output wire [31:0] cur_seed,
@@ -106,46 +109,15 @@ module pcae2_core #(
     always @(posedge clk) frame_tick <= line_tick && (vcnt == V_ACT - 1);
 
     // ------------------------------------------------------------ buttons / seed
-    reg [31:0] seed = BOOT_SEED;
-    reg [2:0]  bp = 3'b111, bn = 3'b111;      // synchronised, active low
-    reg [5:0]  hold_cnt = 0;
-    reg        load = 0, booted = 0;
-    reg [7:0]  osd_cnt = 0;
-    wire prev = ~bp[2], next = ~bn[2];
-    reg  prev_d = 0, next_d = 0;
-    reg  xp = 0, xn = 0, xa = 0;
+    wire [31:0] seed;
+    wire        load;
+    wire [7:0]  osd_cnt;
+    seed_keys #(.BOOT_SEED(BOOT_SEED)) u_keys (
+        .clk(clk), .rst(rst), .frame_tick(frame_tick), .btn_prev_n(btn_prev_n), .btn_next_n(btn_next_n),
+        .x_prev(x_prev), .x_next(x_next), .x_again(x_again), .x_home(x_home), .x_rand(x_rand),
+        .seed(seed), .load(load), .osd_cnt(osd_cnt)
+    );
     assign cur_seed = seed;
-    wire seed_down = (xp ^ xn) ? xp : prev;             // one adder for both directions
-    wire [31:0] seed_step = seed + {{31{seed_down}}, 1'b1};
-    always @(posedge clk) begin
-        load <= 1'b0;
-        if (x_prev) xp <= 1'b1;
-        if (x_next) xn <= 1'b1;
-        if (x_again) xa <= 1'b1;
-        if (rst) begin
-            booted <= 1'b0;
-        end else if (!booted) begin
-            booted <= 1'b1; load <= 1'b1; osd_cnt <= 8'd240;
-        end else if (frame_tick) begin           // 60 Hz sampling doubles as debounce
-            bp <= {bp[1:0], btn_prev_n};
-            bn <= {bn[1:0], btn_next_n};
-            prev_d <= prev; next_d <= next;
-            if (osd_cnt != 0) osd_cnt <= osd_cnt - 8'd1;
-            xp <= 1'b0; xn <= 1'b0; xa <= 1'b0;
-            if (xp ^ xn) begin
-                seed <= seed_step;
-                load <= 1'b1; osd_cnt <= 8'd240;
-            end else if (xa) begin
-                load <= 1'b1; osd_cnt <= 8'd240;
-            end else if (prev ^ next) begin
-                hold_cnt <= (hold_cnt == 6'd39) ? 6'd32 : hold_cnt + 6'd1;
-                if ((prev && !prev_d) || (next && !next_d) || hold_cnt == 6'd39) begin
-                    seed <= seed_step;
-                    load <= 1'b1; osd_cnt <= 8'd240;
-                end
-            end else hold_cnt <= 0;
-        end
-    end
     assign led_n = ~seed[5:0];
 
     // ------------------------------------------------------------ world
