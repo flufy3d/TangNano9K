@@ -1,0 +1,22 @@
+// Sipeed Tang Nano 9K, PSRAM self-test. The PSRAM pins are inside the package and are
+// connected by port name (O_psram_ck, O_psram_cs_n, IO_psram_dq, IO_psram_rwds): no lines here.
+IO_LOC  "clk27" 52;
+IO_PORT "clk27" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+
+// to the on-board USB serial port
+IO_LOC  "uart_tx" 17;
+IO_PORT "uart_tx" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8;
+
+// on-board LEDs, active low, 1.8 V bank
+IO_LOC  "led_n[0]" 10;
+IO_LOC  "led_n[1]" 11;
+IO_LOC  "led_n[2]" 13;
+IO_LOC  "led_n[3]" 14;
+IO_LOC  "led_n[4]" 15;
+IO_LOC  "led_n[5]" 16;
+IO_PORT "led_n[0]" IO_TYPE=LVCMOS18 PULL_MODE=UP DRIVE=8;
+IO_PORT "led_n[1]" IO_TYPE=LVCMOS18 PULL_MODE=UP DRIVE=8;
+IO_PORT "led_n[2]" IO_TYPE=LVCMOS18 PULL_MODE=UP DRIVE=8;
+IO_PORT "led_n[3]" IO_TYPE=LVCMOS18 PULL_MODE=UP DRIVE=8;
+IO_PORT "led_n[4]" IO_TYPE=LVCMOS18 PULL_MODE=UP DRIVE=8;
+IO_PORT "led_n[5]" IO_TYPE=LVCMOS18 PULL_MODE=UP DRIVE=8;

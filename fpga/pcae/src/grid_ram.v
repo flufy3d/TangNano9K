@@ -62,13 +62,14 @@ endmodule
 module line_ram (
     input  wire        clk,
     input  wire        we,
-    input  wire [8:0]  addr,
+    input  wire [8:0]  waddr,
     input  wire [11:0] wdata,
+    input  wire [8:0]  raddr,
     output reg  [11:0] rdata
 );
     reg [11:0] mem [0:511] /* synthesis syn_ramstyle = "block_ram" */;
     always @(posedge clk) begin
-        if (we) mem[addr] <= wdata;
-        rdata <= mem[addr];
+        if (we) mem[waddr] <= wdata;
+        rdata <= mem[raddr];
     end
 endmodule

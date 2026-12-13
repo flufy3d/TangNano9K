@@ -110,6 +110,8 @@ def derive(seed):
                  region=1, hw=2 + bits(h0, 6, 5), hh=1 + bits(h0, 8, 7), sym=3,
                  spd=4, pstyle=1, zblack=1)
 
+    P["dens_gen"] = [48, 64, 80, 96][bits(h0, 11, 10)]
+
     # palette
     num, den = (255, max(1, P["nlast"])) if fam == FAM_GEN else (256, P["nlast"] + 1)
     P["pk"] = num // den
@@ -122,6 +124,17 @@ def derive(seed):
     P["pphase"] = (pr, pg, pb)
     P["pfreq"] = tuple(2 if bits(h1, 19 + 2 * i, 18 + 2 * i) == 3 else 1 for i in range(3))
     return P, soup
+
+
+def override(P, two, nlast, full=False):
+    """P as seed_ctrl makes it under an overriding rule word (ovr): the soup values and the palette
+    scale follow the rule's states (`two`: cells are dead or alive, as in Generations; else nlast + 1
+    states), and with `full` (bit 62 of the word) the soup covers the whole grid."""
+    Q = dict(P, fam=FAM_GEN if two else FAM_CYC, nlast=nlast,
+             pk=255 // max(1, nlast) if two else 256 // (nlast + 1))
+    if full:
+        Q.update(region=0, dens=P["dens_gen"] if two else 256)
+    return Q
 
 
 def soup_grid(P, soup):

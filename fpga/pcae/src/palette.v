@@ -14,7 +14,7 @@ module palette (
     input  wire [7:0]  ph_g,
     input  wire [7:0]  ph_b,
     input  wire [2:0]  pf2,
-    input  wire [7:0]  cyc,         // palette rotation offset
+    input  wire [7:0]  cyc,         // palette rotation offset, added to the scaled state
     output reg  [23:0] rgb
 );
     // P1: scale state to 0..255
@@ -40,16 +40,18 @@ module palette (
         z1 <= za;
     end
 
-    // P2
+    // P2: t, and 3 * t for the ramp (worked out here so that the last stage is only selection)
+    wire [7:0] t_w = (is_gen ? ~m : m) + cyc;
     reg [7:0] t;
+    reg [9:0] t3;
     reg       z2;
     always @(posedge clk) begin
-        t  <= (is_gen ? ~m : m) + (pstyle ? cyc : 8'd0);
+        t  <= t_w;
+        t3 <= {2'b0, t_w} + {1'b0, t_w, 1'b0};
         z2 <= z1;
     end
 
     // P3
-    wire [9:0] t3 = {2'b0, t} + {1'b0, t, 1'b0};
     reg  [7:0] v0, v1, v2;
     always @* case (t3[9:8])
         2'd0:    begin v0 = t3[7:0]; v1 = 8'd0;    v2 = 8'd0;    end

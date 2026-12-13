@@ -85,7 +85,8 @@ module pcae_core #(
     wire        w_busy, iwe, eng_busy, eng_done, eng_we;
     wire [15:0] iaddr, eng_raddr, eng_waddr, changed;
     wire [5:0]  idata, eng_wdata, ram_q;
-    wire [1:0]  fam, k1, k2, pcycle;
+    wire [2:0]  fam;
+    wire [1:0]  k1, k2, pcycle;
     wire [7:0]  nmask, pk, ph_r, ph_g, ph_b;
     wire [5:0]  nlast, inc;
     wire [8:0]  bmask, smask;
@@ -95,11 +96,13 @@ module pcae_core #(
     reg         resoup = 0, eng_start = 0;
 
     seed_ctrl #(.W(W), .H(H)) u_seed (
-        .clk(clk), .load(load), .seed(seed), .resoup(resoup), .hold(eng_busy), .busy(w_busy),
+        .clk(clk), .load(load), .seed(seed), .resoup(resoup), .hold(eng_busy), .pause(1'b0),
+        .ovr(1'b0), .ovr_rule(64'd0), .busy(w_busy),
         .iwe(iwe), .iaddr(iaddr), .idata(idata),
         .fam(fam), .nmask(nmask), .nlast(nlast), .bmask(bmask), .smask(smask), .flag(flag),
-        .thr(thr), .k1(k1), .k2(k2), .inc(inc), .spd(spd),
-        .pk(pk), .pstyle(pstyle), .zblack(zblack), .pperm(pperm), .pcycle(pcycle), .grid(grid),
+        .thr(thr), .k1(k1), .k2(k2), .inc(inc),
+        .ga(), .gs(), .fx(), .fy(), .fsh(), .wet(), .fp(), .speak(), .spd(spd),
+        .pk(pk), .tstep(), .pstyle(pstyle), .zblack(zblack), .pperm(pperm), .pcycle(pcycle), .grid(grid),
         .ph_r(ph_r), .ph_g(ph_g), .ph_b(ph_b), .pf2(pf2)
     );
 
@@ -107,31 +110,23 @@ module pcae_core #(
         .clk(clk), .ph(ph), .start(eng_start), .busy(eng_busy), .done(eng_done), .changed(changed),
         .fam(fam), .nmask(nmask), .nlast(nlast), .bmask(bmask), .smask(smask), .flag(flag),
         .thr(thr), .k1(k1), .k2(k2), .inc(inc),
-        .raddr(eng_raddr), .rdata(ram_q), .we(eng_we), .waddr(eng_waddr), .wdata(eng_wdata)
+        .ga(3'd0), .gs(2'd0), .fx(1'b0), .fy(1'b0), .fsh(2'd0), .wet(1'b0), .fp(1'b0), .speak(1'b0),
+        .raddr(eng_raddr), .rx(), .rdata(ram_q), .we(eng_we), .waddr(eng_waddr), .wdata(eng_wdata)
     );
 
-    // generation pacing + stagnation watchdog (re-soup after 128 quiet generations)
+    // generation pacing. A world that stops changing simply stays as it is: `resoup`
+    // (seed_ctrl can still lay a fresh soup under the same rules) is never raised.
     reg [2:0]  fdiv = 0;
-    reg [7:0]  quiet = 0;
     reg [15:0] frame = 0;
     always @(posedge clk) begin
         eng_start <= 1'b0;
-        resoup    <= 1'b0;
         if (load) begin
-            fdiv <= 0; quiet <= 0; frame <= 0;
-        end else begin
-            if (frame_tick) begin
-                frame <= frame + 16'd1;
-                if (!w_busy) begin
-                    if (fdiv + 3'd1 >= spd) begin fdiv <= 0; eng_start <= 1'b1; end
-                    else fdiv <= fdiv + 3'd1;
-                end
-            end
-            if (eng_done) begin
-                if (changed < 16'd512) begin
-                    if (quiet == 8'd127) begin quiet <= 0; resoup <= 1'b1; end
-                    else quiet <= quiet + 8'd1;
-                end else quiet <= 0;
+            fdiv <= 0; frame <= 0;
+        end else if (frame_tick) begin
+            frame <= frame + 16'd1;
+            if (!w_busy) begin
+                if (fdiv + 3'd1 >= spd) begin fdiv <= 0; eng_start <= 1'b1; end
+                else fdiv <= fdiv + 3'd1;
             end
         end
     end
@@ -151,11 +146,19 @@ module pcae_core #(
     end
 
     reg  [15:0] row_base = 0;
-    wire [15:0] disp_addr = row_base + {7'b0, kx};
+    wire [15:0] row_base_nx = (!v_act || vcnt == V_ACT - 1) ? 16'd0 :
+                              (py == SCALE - 1) ? row_base + W : row_base;
     always @(posedge clk) if (h_end) begin
-        if (!v_act || vcnt == V_ACT - 1) begin row_base <= 0; py <= 0; end
-        else if (py == SCALE - 1) begin py <= 0; row_base <= row_base + W; end
+        row_base <= row_base_nx;
+        if (!v_act || vcnt == V_ACT - 1 || py == SCALE - 1) py <= 0;
         else py <= py + 3'd1;
+    end
+    // The display read address, row_base + kx, kept as a counter of its own: an adder in front
+    // of the RAM address is on the longest path of the HDMI build.
+    reg  [15:0] disp_addr = 0;
+    always @(posedge clk) begin
+        if (g_start) disp_addr <= h_end ? row_base_nx : row_base;
+        else if (px == SCALE - 1) disp_addr <= disp_addr + 16'd1;
     end
 
     grid_ram u_grid (
@@ -179,8 +182,8 @@ module pcae_core #(
     wire [7:0] cyc = (pcycle == 2'd0) ? 8'd0 : (pcycle == 2'd1) ? frame[8:1] : frame[9:2];
     wire [23:0] pal_rgb;
     palette u_pal (
-        .clk(clk), .c(cell_q), .is_gen(fam == 2'd0), .pk(pk), .pstyle(pstyle), .zblack(zblack),
-        .pperm(pperm), .ph_r(ph_r), .ph_g(ph_g), .ph_b(ph_b), .pf2(pf2), .cyc(cyc), .rgb(pal_rgb)
+        .clk(clk), .c(cell_q), .is_gen(fam == 3'd0), .pk(pk), .pstyle(pstyle), .zblack(zblack),
+        .pperm(pperm), .ph_r(ph_r), .ph_g(ph_g), .ph_b(ph_b), .pf2(pf2), .cyc(pstyle ? cyc : 8'd0), .rgb(pal_rgb)
     );
 
     // seed read-out: 8 hex digits, 3x5 font, 8-pixel dots, shown for 4 s after a change

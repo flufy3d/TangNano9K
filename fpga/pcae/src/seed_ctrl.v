@@ -7,21 +7,26 @@
 // is simply stepped backwards -- symmetric worlds need no memory and no reads.
 module seed_ctrl #(
     parameter W = 320,
-    parameter H = 180
+    parameter H = 180,
+    parameter AW = 16           // address bits, 2^AW >= W * H
 ) (
     input  wire        clk,
     input  wire        load,        // pulse: build the world for `seed`
     input  wire [31:0] seed,
     input  wire        resoup,      // pulse: same world rules, fresh soup
     input  wire        hold,        // engine still sweeping: do not write yet
+    input  wire        pause,       // do not emit the next cell yet
+    input  wire        ovr,         // take the rule from ovr_rule instead of the seed (the soup
+    input  wire [63:0] ovr_rule,    //   layout and the palette stay the seed's); sampled at load.
+                                    //   Bit 62: the soup covers the whole grid whatever the layout
     output reg         busy = 1'b0,
 
     output reg         iwe = 1'b0,
-    output reg  [15:0] iaddr,
+    output reg  [AW-1:0] iaddr,
     output reg  [5:0]  idata,
 
-    // rule
-    output reg  [1:0]  fam,
+    // rule; the fields of ovr_rule, from bit 0 up, are fam .. speak in this order
+    output reg  [2:0]  fam,
     output reg  [7:0]  nmask,
     output reg  [5:0]  nlast,
     output reg  [8:0]  bmask,
@@ -31,9 +36,18 @@ module seed_ctrl #(
     output reg  [1:0]  k1,
     output reg  [1:0]  k2,
     output reg  [5:0]  inc,
+    output reg  [2:0]  ga,
+    output reg  [1:0]  gs,
+    output reg         fx,
+    output reg         fy,
+    output reg  [1:0]  fsh,
+    output reg         wet,
+    output reg         fp,
+    output reg         speak,
     output reg  [2:0]  spd,         // frames per generation
     // palette
     output reg  [7:0]  pk,
+    output reg  [7:0]  tstep,       // additive family: inc as a palette step (inc * pk)
     output reg         pstyle,      // 0 ramp, 1 triangle waves
     output reg         zblack,
     output reg  [2:0]  pperm,
@@ -46,6 +60,7 @@ module seed_ctrl #(
 );
     localparam [31:0] POLY = 32'h80200003, GOLD = 32'h9E3779B9;
     localparam FAM_GEN = 2'd0, FAM_CYC = 2'd1, FAM_ADD = 2'd2, FAM_BZ = 2'd3;
+    localparam [2:0] FAM_TOPO = 3'd5;
     localparam [7:0] MOORE = 8'hFF, VN = 8'h5A, DIAG = 8'hA5, HEX = 8'h7E;
 
     reg [31:0] s = 0, h0 = 0, h1 = 0;
@@ -180,7 +195,7 @@ module seed_ctrl #(
     reg [7:0]  yth;
     reg [8:0]  x, xf;
     reg [7:0]  y, yf;
-    reg [15:0] rbn, rbf, ia, pos, tgt;
+    reg [AW-1:0] rbn, rbf, ia, pos, tgt;
     reg [5:0]  v;
     reg        on, dir, re;
     reg [4:0]  sc;
@@ -194,6 +209,8 @@ module seed_ctrl #(
     reg [3:0] st = S_IDLE;
 
     wire [6:0] nlast1 = {1'b0, nlast} + 7'd1;
+    // families whose cells are dead / alive / dying: the soup is 0 or 1, the palette runs backwards
+    wire       two = (fam == {1'b0, FAM_GEN}) || (fam == FAM_TOPO);
 
     always @(posedge clk) begin
         iwe <= 1'b0;
@@ -223,10 +240,22 @@ module seed_ctrl #(
                 end
             end
             S_LATCH: begin
-                fam <= d_fam; nmask <= d_nmask; nlast <= d_nlast; bmask <= d_b; smask <= d_s;
-                flag <= d_flag; thr <= d_thr; k1 <= d_k1; k2 <= d_k2; inc <= d_inc; spd <= d_spd;
+                if (ovr) begin
+                    {speak, fp, wet, fsh, fy, fx, gs, ga, inc, k2, k1, thr, flag, smask, bmask, nlast, nmask, fam}
+                        <= ovr_rule[61:0];
+                end else begin
+                    fam <= {1'b0, d_fam}; nmask <= d_nmask; nlast <= d_nlast; bmask <= d_b; smask <= d_s;
+                    flag <= d_flag; thr <= d_thr; k1 <= d_k1; k2 <= d_k2; inc <= d_inc;
+                    ga <= 0; gs <= 0; fx <= 0; fy <= 0; fsh <= 0; wet <= 0; fp <= 0; speak <= 0;
+                end
+                spd <= d_spd;
                 pstyle <= d_pstyle; zblack <= d_zblack;
                 symx <= d_symx; symy <= d_symy; region <= d_region; dens <= d_dens;
+                if (ovr && ovr_rule[62]) begin          // every cell for many-valued rules, the
+                    region <= 1'b0;                     // Generations densities for dead / alive ones
+                    dens   <= (ovr_rule[2:0] == 3'd0 || ovr_rule[2:0] == FAM_TOPO) ?
+                              {2'b0, 3'd3 + {1'b0, h0[11:10]}, 4'b0} : 9'd256;
+                end
                 xth <= (W / 2) - {5'b0, d_hw}; yth <= (H / 2) - {4'b0, d_hh};
                 pperm <= h0[21:19];
                 case (h0[23:22])
@@ -240,21 +269,24 @@ module seed_ctrl #(
                 st  <= S_DIV0;
             end
             S_DIV0: begin
-                acc <= (fam == FAM_GEN) ? 9'd255 : 9'd256;
-                den <= (fam == FAM_GEN) ? ((nlast == 0) ? 7'd1 : {1'b0, nlast}) : nlast1;
+                acc <= two ? 9'd255 : 9'd256;
+                den <= two ? ((nlast == 0) ? 7'd1 : {1'b0, nlast}) : nlast1;
                 pk  <= 0;
+                tstep <= 0;
                 st  <= S_DIV;
             end
             S_DIV: begin
-                if (acc >= {2'b0, den}) begin acc <= acc - {2'b0, den}; pk <= pk + 8'd1; end
-                else st <= S_WAIT;
+                if (acc >= {2'b0, den}) begin
+                    acc <= acc - {2'b0, den}; pk <= pk + 8'd1;
+                    if (fam == {1'b0, FAM_ADD}) tstep <= tstep + {2'b0, inc};
+                end else st <= S_WAIT;
             end
             S_WAIT: begin
                 x <= 0; xf <= 0; y <= 0; yf <= 0; rbn <= 0; rbf <= 0; ia <= 0; pos <= 0;
                 if (!hold) st <= S_TGT;
             end
-            S_TGT: begin
-                tgt <= (symy ? rbf : rbn) + {7'b0, symx ? xf : x};
+            S_TGT: if (!pause) begin
+                tgt <= (symy ? rbf : rbn) + (symx ? xf : x);
                 st  <= S_CELL;
             end
             S_CELL: begin
@@ -266,7 +298,7 @@ module seed_ctrl #(
                 s  <= dir ? s_fwd : s_back;
                 sc <= sc + 5'd1;
                 if (sc == 5'd15) begin
-                    pos <= dir ? pos + 16'd1 : pos - 16'd1;
+                    pos <= dir ? pos + 1'b1 : pos - 1'b1;
                     st  <= S_CELL;
                 end
             end
@@ -276,17 +308,17 @@ module seed_ctrl #(
                 st <= S_MOD;
             end
             S_MOD: begin
-                if (fam != FAM_GEN && v > nlast) v <= v - nlast1[5:0];
+                if (!two && v > nlast) v <= v - nlast1[5:0];
                 else st <= S_WRITE;
             end
             S_WRITE: begin
                 iwe   <= 1'b1;
                 iaddr <= ia;
-                idata <= !on ? 6'd0 : (fam == FAM_GEN) ? 6'd1 : v;
+                idata <= !on ? 6'd0 : two ? 6'd1 : v;
                 st    <= S_NEXT;
             end
             S_NEXT: begin
-                ia <= ia + 16'd1;
+                ia <= ia + 1'b1;
                 st <= S_TGT;
                 if (x == W - 1) begin
                     x <= 0; xf <= 0; y <= y + 8'd1; rbn <= rbn + W;

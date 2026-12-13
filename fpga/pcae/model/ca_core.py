@@ -86,3 +86,11 @@ def palette_lut(P, frame=0):
     if P["zblack"]:
         out[0] = 0
     return out.astype(np.uint8)
+
+
+def gen_hash(g):
+    """The checksum pcae2_core reports for a generation: its cells in raster order through a 32-bit shift register."""
+    h = 0xFFFFFFFF
+    for c in g.reshape(-1).tolist():
+        h = ((h << 1) & 0xFFFFFFFF) ^ (0x04C11DB7 if h >> 31 else 0) ^ c
+    return h
