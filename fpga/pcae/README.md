@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) · [FPGA experiments](../README.md)
 
-One 32-bit seed defines a whole world: rule family, rule parameters, neighbourhood, state count, initial soup, symmetry, palette and speed. Pure RTL with no CPU, DSP or external memory. The default build drives the 5-inch 800×480 RGB LCD, and an HDMI 720p build is available as an alternative.
+One 32-bit seed defines a whole world: rule family, rule parameters, neighbourhood, state count, initial soup, symmetry, palette and speed. Pure RTL with no CPU. The first generation, described first, uses no DSP and no external memory; it drives the 5-inch 800×480 RGB LCD, or HDMI 720p as an alternative. The [second generation](#second-generation-the-grid-in-the-psram-in-progress) (`lcd2`) keeps the grid in the PSRAM and adds, among other rules, Gray-Scott reaction-diffusion and Lenia on the DSP blocks.
 
 ![Seeds 0–17, two snapshots each](docs/gallery-seeds-00-17.png)
 
@@ -38,13 +38,13 @@ Gowin V1.9.12.04, device GW1NR-LV9QN88PC6/I5 (GW1NR-9C).
 
 | Resource | 5-inch LCD | HDMI |
 | --- | --- | --- |
-| Logic (LUT + ALU + RAM16) | 1935 (1412 + 499 + 4×6), 23% | 2067 (1548 + 495 + 4×6), 24% |
-| Registers | 941, 15% | 993, 15% |
+| Logic (LUT + ALU + RAM16) | 1931 (1408 + 499 + 4×6), 23% | 2060 (1541 + 495 + 4×6), 24% |
+| Registers | 943, 15% | 995, 15% |
 | BSRAM | 25 / 26 (24 grid + 1 line buffer) | 25 / 26 |
 | DSP | 0 | 0 |
-| Pixel clock Fmax | 77.3 MHz (33.75 MHz needed) | **69.4 MHz: does not meet the 74.25 MHz needed** |
+| Pixel clock Fmax | 69.4 MHz (33.75 MHz needed) | 76.3 MHz (74.25 MHz needed), 0.36 ns to spare |
 
-**The HDMI build does not meet timing at present.** Its worst path misses by 0.93 ns (5 endpoints fail), and no placer or router setting did better (55.8 to 69.4 MHz over seven combinations). The build never had much margin: from one placement to the next it moved between 66 and 81 MHz, and it met the clock at 76.5 MHz on the morning of 2026-12-13, before the latest engine changes shifted the placement. The paths that fail are in the v1 logic around the engine, not in it: the seed read-out (11 logic levels from `hcnt` to the overlay pixel), the TMDS encoder, and the write address of the grid RAM, whose 24 blocks lie all over the chip. They need a register stage each. The bitstream may well work at room temperature, but the timing report does not promise it. Its 371.25 MHz serial clock drives only the OSER10 cells and has no paths in the timing report.
+**The HDMI build has almost no timing margin.** The build of the afternoon of 2026-12-13 meets the pixel clock, by 0.36 ns. The one before it reached 69.4 MHz and failed (5 endpoints, 0.93 ns short), and no placer or router setting did better then (55.8 to 69.4 MHz over seven combinations); nothing was done about it since, the placement just fell differently after changes elsewhere. So the next change may fail again. The tight paths are in the v1 logic around the engine, not in it: the palette, the seed read-out (11 logic levels from `hcnt` to the overlay pixel), the TMDS encoder, and the write address of the grid RAM, whose 24 blocks lie all over the chip. They need a register stage each. The timing report also lists four recovery violations (2.8 ns) on the reset inputs of the OSER10 serialisers, from the reset synchroniser in the pixel clock domain to the 371.25 MHz serial clock. They concern the moment reset is released and have not been dealt with.
 
 ## Three departures from the original brief
 
@@ -132,7 +132,16 @@ The HDMI build has not been confirmed on a monitor. Simulation stops at the RGB8
 
 ## Second generation: the grid in the PSRAM (in progress)
 
-The next version moves the grid out of the block RAM into the 8 MB of PSRAM inside the FPGA package. That frees 21 of the 26 block RAMs and all the DSP blocks for new kinds of worlds (see `model/v2/`, the draft of the coming seed-to-world mapping, with reaction-diffusion and Lenia creatures next to the classic families). The first step is on the board: `lcd2`, a **400×240** grid shown 2×. Its even seeds are the four classic families under the v1 seed mapping; its odd seeds show the newer kinds of rule from a table (see below).
+The next version moves the grid out of the block RAM into the 8 MB of PSRAM inside the FPGA package. That frees most of the block RAMs and all the DSP blocks for new kinds of worlds (see `model/v2/`, the draft of the coming seed-to-world mapping, with reaction-diffusion and Lenia creatures next to the classic families). `lcd2` is that version as far as it has come: a **400×240** grid shown 2×, with four kinds of world. Until the v2 seed mapping is in hardware, the low two bits of the seed say which kind, and bits 6..2 pick one of 32 rules from a table:
+
+| Seed mod 4 | World | Rule from |
+| --- | --- | --- |
+| 0 | One of the four classic families | The v1 seed mapping |
+| 1 | A newer discrete rule: tug, topo, gaze, flow, wet | `src/demo_rules.v` |
+| 2 | Gray-Scott reaction-diffusion | `src/gs_rules.v` |
+| 3 | Lenia | `src/lenia_rules.v` |
+
+The seed still gives the palette and where the world starts. `lcd2` powers up on seed 2, a Gray-Scott world.
 
 ```bash
 gw_sh build.tcl lcd2 && ./program.sh lcd2             # 400x240 world, grid in the PSRAM
@@ -144,13 +153,15 @@ gw_sh build.tcl psram_test && ./program.sh psram_test # memory self-test, report
 | --- | --- |
 | `src/psram.v` | Burst controller for the two HyperRAM dies: 2^21 words of 32 bits, 1:1 clock at 67.5 MHz |
 | `src/row_xfer.v` | Moves one grid row between the PSRAM and a row buffer |
-| `src/pcae2_core.v` | Core: two copies of the grid, row buffers around the v1 engine, display line store, swap in the vertical blank |
-| `src/top_lcd2.v` | LCD top with PLL, PSRAM, the serial port and the rule table for odd seeds |
-| `src/demo_rules.v` | That table: 32 rule words, written by `model/v2/demo_rules.py` (which also writes `model/v2/demo_table.py` for the checks) |
+| `src/pcae2_core.v` | Core: four copies of the grid, row buffers around the three engines, display line store, swap in the vertical blank |
+| `src/gs_engine.v` | Gray-Scott: one step per pass over the grid, 4 multipliers |
+| `src/lenia_engine.v`, `src/lenia_rom.v` | Lenia: the 27×27 convolution and the growth function, 32 rows of the grid in block RAM; the kernels, the bell curve and the glider |
+| `src/top_lcd2.v` | LCD top with PLL, PSRAM, the serial port and the three rule tables |
+| `src/demo_rules.v`, `src/gs_rules.v`, `src/lenia_rules.v` | The tables, 32 rule words each, written by `model/v2/demo_rules.py`, `gs_rules.py` and `lenia_rules.py` (which also write `demo_table.py`, `gs_table.py` and `lenia_table.py` for the checks) |
 | `src/top_psram_test.v` | PSRAM self-test: all 8 MB at each of the 16 clock phases |
-| `model/v2/world.py`, `model/v2/gallery.py` | Draft model of the coming worlds; of its rules the engine has the classic ones and tug, topo, gaze, flow and wet |
+| `model/v2/world.py`, `model/v2/gallery.py` | Draft model of the coming worlds. Of its rules the hardware has the classic ones, tug, topo, gaze, flow and wet, Gray-Scott (`HwGs`) and Lenia (`HwLenia`) |
 
-`lcd2` takes 3034 logic cells (2437 LUT + 585 ALU + 2 RAM16, 35%), 1586 registers (24%), **4 of 26 BSRAM**, no DSP; Fmax 73.8 MHz for the 67.5 MHz clock (twice the pixel clock). Before the new kinds of rule below it was 2436 logic cells and 1297 registers. A generation takes about 7 ms: per row one read from the PSRAM, 400 engine ticks, one write.
+`lcd2` takes 5895 logic cells (3792 LUT + 2061 ALU + 7 RAM16, 69%), 3508 registers (52%), 18 of 26 BSRAM and 7.5 of the 10 DSP macros (12 MULT18X18, 2 MULT9X9, 1 MULTADDALU18X18); Fmax 71.6 MHz for the 67.5 MHz clock (twice the pixel clock). With the discrete rules alone it was 3034 logic cells, 1586 registers, 4 BSRAM and no DSP; the two continuous engines are [below](#gray-scott-and-lenia). A generation of a discrete rule takes about 7 ms: per row one read from the PSRAM, 400 engine ticks, one write.
 
 What the board taught us about the PSRAM (GW1NR-9 QN88P, two W955D8MBYA dies):
 
@@ -166,11 +177,11 @@ What the board taught us about the PSRAM (GW1NR-9 QN88P, two W955D8MBYA dies):
 | `sim/tb_psram.v` + Gowin `prim_sim.v` | Self-test design against a HyperRAM model, round-trip delays 2 to 13 ns, also different per die | Phases 2 to 8 pass in every case |
 | `psram_test` on the board | 8 MB written and read back at each phase, 2 s retention at phase 4 | Phases 1 to 7: 0 errors in 15 sweeps |
 | `python sim/run_core2.py` | `pcae2_core` + `psram` + HyperRAM model, 200×120 world, 4 seeds: soup, checksums, grid after 2 generations, one full frame | Seeds 0, 5, 4 and 0x12: 0 mismatches on all four checks |
-| `python sim/check_board.py -n 12` | The board itself at 400×240, before the rule table for odd seeds: 12 seeds (all four families), every generation's checksum for 3 s after the seed change, against the model | 0 wrong in 1209 generations; in an earlier run one seed still matched at generation 2294 |
+| `python sim/check_board.py -n 12` | The board itself at 400×240, before the rule tables: 12 seeds (all four families), every generation's checksum for 3 s after the seed change, against the model | 0 wrong in 1209 generations; in an earlier run one seed still matched at generation 2294 |
 
 ### More kinds of rule in the engine
 
-`ca_engine` runs five more kinds of rule, inside the same envelope as before: 6-bit cells, one 3×3 window, one in-place pass per generation, no extra block RAM, no DSP. The rules are those of `model/v2/world.py`. The seed mapping in `seed_ctrl` is still v1's and leads to none of them, so a rule reaches the engine as a rule word: from a table for the odd seeds, or over the serial port.
+`ca_engine` runs five more kinds of rule, inside the same envelope as before: 6-bit cells, one 3×3 window, one in-place pass per generation, no extra block RAM, no DSP. The rules are those of `model/v2/world.py`. The seed mapping in `seed_ctrl` is still v1's and leads to none of them, so a rule reaches the engine as a rule word: from a table for the seeds that are 1 above a multiple of 4, or over the serial port.
 
 | Kind | Rule | In the engine |
 | --- | --- | --- |
@@ -182,17 +193,19 @@ What the board taught us about the PSRAM (GW1NR-9 QN88P, two W955D8MBYA dies):
 
 The rule word, from bit 0 up: `fam` 3, `nmask` 8, `nlast` 6, `bmask` 9, `smask` 9, `flag` 1, `thr` 4, `k1` 2, `k2` 2, `inc` 6, `ga` 3, `gs` 2, `fx` 1, `fy` 1, `fsh` 2, `wet` 1, `fp` 1, `speak` 1: 62 bits for the engine. Bit 62 is for the soup: it then covers the whole grid, whatever layout the seed has (`rule_word()` in `world.py` builds the word from a genome). With an overriding rule the seed still gives the palette and the symmetry of the soup, and without bit 62 its layout too.
 
-**Odd seeds.** Until the v2 seed mapping is in hardware, `top_lcd2` gives every odd seed a rule from a table of 32 (`src/demo_rules.v`), indexed by bits 5..1 of the seed, with the soup over the whole grid. The table holds 6 tug, 10 gaze (4 listening, 4 speaking, 2 with the direction field), 6 flow (2 with the direction field), 6 topo, and 2 Generations and 2 BZ rules swept wet, spread so that neighbouring seeds differ. `model/v2/demo_rules.py` picked them: each is the first genome of its kind, from a fixed genome seed on, that the model's audition calls neither flat nor noise after 256 generations on the soups of the first four seeds that use it. Seeds beyond those four were not auditioned. `top_lcd2`'s parameter `DEMO = 0` builds without the table.
+**The table.** Until the v2 seed mapping is in hardware, `top_lcd2` gives every seed that is 1 above a multiple of 4 a rule from a table of 32 (`src/demo_rules.v`), indexed by bits 6..2 of the seed, with the soup over the whole grid. (Before Gray-Scott and Lenia came in, these were all the odd seeds, indexed by bits 5..1.) The table holds 6 tug, 10 gaze (4 listening, 4 speaking, 2 with the direction field), 6 flow (2 with the direction field), 6 topo, and 2 Generations and 2 BZ rules swept wet, spread so that neighbouring seeds differ. `model/v2/demo_rules.py` picked them: each is the first genome of its kind, from a fixed genome seed on, that the model's audition calls neither flat nor noise after 256 generations on the soups of the first four seeds that use it. Seeds beyond those four were not auditioned. `top_lcd2`'s parameter `DEMO = 0` builds without the three tables.
 
-**Serial port.** Hex digits (`0`-`9`, `A`-`F`) shift into a 64-bit word, `R` builds the current seed's world again with that word as its rule (and so does every seed after it), and `X` goes back to the seeds' own rules and the table.
+**Serial port.** Hex digits (`0`-`9`, `A`-`F`) shift into a 64-bit word, `R` builds the current seed's world again with that word as its rule (and so does every seed after it), and `X` goes back to the seeds' own rules and the tables.
 
 ```bash
 python sim/check_board.py -n 8                        # 8 seeds as the board has them, against the model
 python sim/check_board.py --rule tug:0x200            # send a tug rule, compare 4 seeds with the model
 python sim/check_board.py --world 0x1021 --keep -n 1  # the rule of v2 world 0x1021, left on screen
+python sim/check_board.py --gs 2228,3670              # send a Gray-Scott rule (F, K, then drift, gradient, steps)
+python sim/check_board.py --lenia 7,139,1213,26,1,4   # send a Lenia rule (kernel, mu, 1/sigma, dt, gliders or noise, how many)
 ```
 
-What each step costs in `lcd2`, every row a full build (logic = LUT + ALU + RAM16 cells; DSP stays 0):
+What each step cost in `lcd2` before the continuous engines, every row a full build (logic = LUT + ALU + RAM16 cells; DSP was 0):
 
 | Build | Logic | Registers | BSRAM | Fmax (67.5 MHz needed) |
 | --- | --- | --- | --- | --- |
@@ -208,21 +221,63 @@ What each step costs in `lcd2`, every row a full build (logic = LUT + ALU + RAM1
 | + the table for odd seeds and the whole-grid soup | 3019 (+182) | 1513 (+2) | 4 | 68.7 MHz |
 | + registers behind the table and in the palette, for timing | 3034 (+15) | 1586 (+73) | 4 | 73.8 MHz |
 
-The kinds of rule together take 382 logic cells and 157 registers, the table and what came with it another 197 and 75; the last row is the build as it is now (35% of the logic). The registers include the bits each kind adds to the rule word. The row of the direction field includes moving the place term a tick ahead and the mask rotation a stage earlier, which the speaking mode needed to meet the clock (its first build reached 61.4 MHz). Fmax moves by several MHz from one placement to the next, so the column shows that every step meets the clock, not what each step costs. The v1 builds cannot reach the new rules and lose that logic.
+The kinds of rule together take 382 logic cells and 157 registers, the table and what came with it another 197 and 75; the last row is the build as it was before Gray-Scott and Lenia (35% of the logic). The registers include the bits each kind adds to the rule word. The row of the direction field includes moving the place term a tick ahead and the mask rotation a stage earlier, which the speaking mode needed to meet the clock (its first build reached 61.4 MHz). Fmax moves by several MHz from one placement to the next, so the column shows that every step meets the clock, not what each step costs. The v1 builds cannot reach the new rules and lose that logic.
 
 | Command | Checks | Result |
 | --- | --- | --- |
 | `python sim/run_engine.py` | The engine alone, 3 generations from a random grid, every cell: the 8 v1 rule sets at 320×180 against `ca_core.py`, and 75 genomes drawn by `world.py` at 400×240 (8 classic, 6 tug, 4 topo, 40 gaze: listening and speaking, cyclic and tug, no field, three kinds of bands, direction field; 9 flow, 8 wet) | 0 mismatches in all 83 |
 | `python sim/run_core2.py rule=tug:0x200 5` (and others) | The whole core with a rule word, 200×120: soup, checksums, grid after 2 generations, one full frame (for flow that includes the turned palette). 14 rules: tug, topo, flow with bands, flow and gaze with the direction field, gaze speaking (3), BZ wet, and 5 with the whole-grid soup (tug, topo, flow, Generations wet, gaze speaking with the direction field), three of them on seeds whose own layout is a small patch | 0 mismatches on all four checks, every rule; the four plain seeds too |
 | `python sim/check_board.py --rule ...` | The board itself at 400×240, every generation's checksum for 3 s per seed, 3 seeds per rule: 14 rules before the direction field and speaking (2 tug, 2 topo, 4 gaze, 3 flow, 3 wet), then 14 more (11 gaze, 3 flow) with them | 0 wrong, 45 to 347 generations per seed |
-| `python sim/check_board.py -n 66` | The board as built now: 66 seeds in a row, the even ones with their v1 rules, the odd ones with the table's (every entry at least once) | 0 wrong in 5702 generations; and 0 wrong on 6 seeds after the build was written to the flash and the chip had started from it |
+| `python sim/check_board.py -n 66` | The board as built before Gray-Scott and Lenia: 66 seeds in a row, the even ones with their v1 rules, the odd ones with the table's (every entry at least once) | 0 wrong in 5702 generations; and 0 wrong on 6 seeds after the build was written to the flash and the chip had started from it |
 | Exploration model against `world.py` | Each of the five kinds, 16 worlds, 300 generations, every cell (wet: 26 worlds over gen, cyc and bz) | 0 mismatches |
 
 Not checked: the picture of these rules on the LCD (only the checksums come back over the serial port), and a full-size simulation. The engine would also turn the mask for Generations and BZ and sweep the new families wet; the model draws no such worlds and those combinations were not compared.
 
+### Gray-Scott and Lenia
+
+Two continuous kinds of world, each with an engine of its own next to `ca_engine`. They are what the PSRAM and the DSP blocks were freed for: a cell is no longer 6 bits, and every cell needs multiplications. The rules are those of `model/v2/world.py` (`gs_step`, `lenia_kernel`, `BELL`, the glider `ORB`); the classes `HwGs` and `HwLenia` there are the two worlds exactly as the hardware builds and steps them, and the checks below compare against them, cell for cell.
+
+| | Gray-Scott (seeds 4n+2) | Lenia (seeds 4n+3) |
+| --- | --- | --- |
+| Cell | Two 16-bit amounts, u and v, in one 32-bit PSRAM word | One byte, 0..255 |
+| Step | Diffusion as a weighted 3×3 mean (u fully, v by half), reaction u·v·v, feed F·(1−u), decay (F+K)·v; integers only | Sum of the 27×27 neighbourhood with 4-bit weights (one of 14 ring-shaped kernels), scaled to 0..1023, then the growth function: a bell curve around `mu` with width `sigma`, times `dt`, added to the cell and clipped |
+| Edges | Mirror, as the discrete rules | **Wrap around on all four sides.** A glider dies on a mirrored or empty edge and lives on when the grid wraps |
+| Rule word | `fam` = 6, F 14 bits, K 14 bits (both scaled by 65536), steps per generation 4 bits, drift 2 bits, gradient 2 bits | `fam` = 7, `mu` 10 bits, 1/`sigma` 11 bits, `dt` 6 bits, kernel 4 bits, gliders or noise 1 bit, how many 3 bits |
+| Variations | Drift: v diffuses a little more to one side, so everything slowly travels. Gradient: F (and K) change across the grid, so one screen holds several regimes | Kernel radius 11 or 13 with one to three rings; start from gliders or from patches of noise |
+| Start | u = 1, v = 0, and 8×8 blocks of v scattered by the seed (with the seed's symmetry) | Gliders, one to a 40×40 tile, turned eight ways; or 16×16 blocks of noise. The seed says which tiles; never mirrored |
+| Picture | Tone 3·v through the seed's palette, fading to black where v is low | The cell value through the seed's palette, fading to black near 0 |
+| Speed on the board | 5 steps per generation, about 27 generations (135 steps) a second | About 30 generations a second |
+
+**How Gray-Scott is built.** The engine takes cells in the same streaming way as `ca_engine`, one row buffer in, one out, but a pass reads one copy of the grid and writes another, and a generation is several passes. A column enters the window as its middle cell plus the sum of the cells above and below, so the two 3×3 means need two block RAMs of line store and few adders. Four pipeline stages and four 18×18 multipliers (u·v, then ·v, F·(1−u), (F+K)·v) give one cell every two clocks. `pcae2_core` keeps four copies of the grid in the PSRAM so that the passes can run on while the display still reads the last finished generation; the copies trade places in the vertical blank.
+
+**How Lenia is built.** A direct 27×27 sum would be 729 products per cell. The kernels are symmetric both ways, so the engine does 196: for each new column it reads the 27 cells of that column, adds the two that lie equally far above and below the centre row (14 sums), and multiplies each sum by its weight in each of the 14 different kernel columns (seven 18×18 multipliers, two products each, 14 clocks of a 15-clock step). That gives what the column adds to the result at each of the 14 horizontal distances; a chain of 26 running totals takes it in on both sides as the window moves on. The growth function is not stored as the model's 1024-entry table but computed with the same integers: distance from `mu`, times 1/`sigma`, into a 256-entry bell ROM, times `dt`. The 27 rows come from a store of 32 grid rows in block RAM (8 BSRAM), filled straight from the PSRAM; for the wrap the pass loads the last 13 rows before row 0 and the first 13 again after the last row, 26 rows more than the grid has, and each row is read 13 cells past both ends.
+
+Cost in `lcd2`, each row a full build:
+
+| Build | Logic | Registers | BSRAM | DSP | Fmax (67.5 MHz needed) |
+| --- | --- | --- | --- | --- | --- |
+| The discrete rules alone | 3034 | 1586 | 4 | 0 | 73.8 MHz |
+| + Gray-Scott, four grid copies, tone palette | 4470 (+1436) | 2301 (+715) | 6 | 4 MULT18X18 | 70.6 MHz |
+| + Lenia | 5895 (+1425) | 3508 (+1207) | 18 | 12 MULT18X18, 2 MULT9X9, 1 MULTADDALU18X18 | 71.6 MHz |
+
+By module in the last build (synthesis counts): `lenia_engine` 946 registers, 762 ALU, 283 LUT, 11 BSRAM (8 rows store, 3 ROM); `gs_engine` 566, 408, 401, 2 BSRAM; `seed_ctrl` 464, 193, 721; `ca_engine` 393, 146, 655; `palette` 150, 165, 299. The first build of each engine missed the clock (54.7 and 42.6 MHz); what it took were register stages in the palette's fade, behind the bell ROM and the block RAM outputs, and local copies of the rule in each engine. The slack is now 0.84 ns.
+
+**The two tables.** `model/v2/gs_rules.py` and `lenia_rules.py` fill them as `demo_rules.py` does: an entry is the first draw of its kind whose world the model's test for continuous worlds does not call flat (after 200 generations for Gray-Scott, 120 for Lenia) on the first four seeds that use the entry. Gray-Scott: the 17 points of `world.GS_TABLE` (cells, worms, mazes, spots) with small shifts of F and K; 11 entries drift, 14 have a gradient. Lenia: the even entries are worlds of gliders, all on the radius-13 single-ring kernel with `mu` from 0.131 to 0.149, the odd entries grow from noise on 10 different kernels. How a Lenia world starts (tiles, blocks, how many) was shaped for the hardware and is `HwLenia`'s, not the draft `World` class's; the rule is the same.
+
+| Command | Checks | Result |
+| --- | --- | --- |
+| `python sim/run_core2.py gs=3015,4129,2,1 2` (and others) | The whole core, 200×120: start, checksums, the 32-bit grid after 2 generations, one full frame. Gray-Scott with and without drift and gradient, 1, 3 and 5 steps per generation, plain and symmetric seeds (6 rules); Lenia with gliders and with noise, radius 11 and 13 (3 rules) | 0 mismatches on all four checks, every rule; classic seeds and a tug rule also still 0 |
+| `python sim/check_board.py -n 13` | The board at 400×240 from the three tables, every generation's checksum for 3 s per seed | 0 wrong on 13 seeds: Lenia 91 generations each, Gray-Scott 81 |
+| `python sim/check_board.py -n 130 -t 2.5` | The same for 130 seeds in a row, 0x11 to 0x92: every entry of all three tables, and 32 classic seeds | 0 wrong in 9110 generations (Gray-Scott 2252 on 33 seeds, Lenia 2405 on 32, table rules 2025 on 33, classic 2428 on 32) |
+| `python sim/check_board.py -n 8` | The board after this build was written to the flash and the chip had started from it: seeds 3 to 0xa, two of each kind | 0 wrong in 796 generations |
+| `python sim/run_engine.py` | `ca_engine` alone again after its changes for timing | 0 mismatches in all 83 |
+| `python sim/run_core.py lcd` | The v1 core again (it shares `seed_ctrl` and `palette`) | Seeds 5 and 0x12: 0 mismatches on all four checks |
+
+Not checked: the picture on the LCD (only checksums come back over the serial port), so the tone mapping and the fade are known from simulation only; a full-size simulation; Lenia kernels other than the three simulated and those the table uses on the board. The table entries were tested on four seeds each; other seeds can start a world that dies out, and it then stays black.
+
 ## LCD timing
 
-The exact panel model has not been identified. The build uses common DE-mode timing for 800×480 panels, with the pins of the Sipeed `lcd_led` example. Confirmed on the board on 2026-12-12: the 5-inch LCD shows a good picture, S1/S2 change the seed, and after a flash write the board starts PCAE on its own from a USB power bank. Since 2026-12-13 the flash holds the `lcd2` build; its picture, and the new rules on it, have not been looked at yet.
+The exact panel model has not been identified. The build uses common DE-mode timing for 800×480 panels, with the pins of the Sipeed `lcd_led` example. Confirmed on the board on 2026-12-12: the 5-inch LCD shows a good picture, S1/S2 change the seed, and after a flash write the board starts PCAE on its own from a USB power bank. Since 2026-12-13 the flash holds the `lcd2` build with Gray-Scott and Lenia; the picture of the continuous worlds has not been confirmed here yet.
 
 | | Active | Front porch | Sync | Back porch | Total |
 | --- | --- | --- | --- | --- | --- |

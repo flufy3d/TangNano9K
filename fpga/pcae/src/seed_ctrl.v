@@ -8,7 +8,8 @@
 module seed_ctrl #(
     parameter W = 320,
     parameter H = 180,
-    parameter AW = 16           // address bits, 2^AW >= W * H
+    parameter AW = 16,          // address bits, 2^AW >= W * H
+    parameter LENIA = 0         // 1: with the soups of family 7 (needs lenia_rom.v)
 ) (
     input  wire        clk,
     input  wire        load,        // pulse: build the world for `seed`
@@ -19,11 +20,17 @@ module seed_ctrl #(
     input  wire        ovr,         // take the rule from ovr_rule instead of the seed (the soup
     input  wire [63:0] ovr_rule,    //   layout and the palette stay the seed's); sampled at load.
                                     //   Bit 62: the soup covers the whole grid whatever the layout
+                                    //   Family 6 (Gray-Scott, see pcae2_core): the soup is made of
+                                    //   blocks of 8 x 8 cells, dens of 256 of them seeded; a seeded
+                                    //   cell is 32..63 (5 random bits of its block), others are 0
+                                    //   Family 7 (Lenia): cells are bytes, never mirrored; gliders one
+                                    //   to a tile of 40 x 40 cells or blocks of 16 x 16 cells of noise
+                                    //   (HwLenia in model/v2/world.py has the details)
     output reg         busy = 1'b0,
 
     output reg         iwe = 1'b0,
     output reg  [AW-1:0] iaddr,
-    output reg  [5:0]  idata,
+    output reg  [7:0]  idata,       // (6 bits for all but family 7)
 
     // rule; the fields of ovr_rule, from bit 0 up, are fam .. speak in this order
     output reg  [2:0]  fam,
@@ -60,7 +67,7 @@ module seed_ctrl #(
 );
     localparam [31:0] POLY = 32'h80200003, GOLD = 32'h9E3779B9;
     localparam FAM_GEN = 2'd0, FAM_CYC = 2'd1, FAM_ADD = 2'd2, FAM_BZ = 2'd3;
-    localparam [2:0] FAM_TOPO = 3'd5;
+    localparam [2:0] FAM_TOPO = 3'd5, FAM_GS = 3'd6;
     localparam [7:0] MOORE = 8'hFF, VN = 8'h5A, DIAG = 8'hA5, HEX = 8'h7E;
 
     reg [31:0] s = 0, h0 = 0, h1 = 0;
@@ -205,12 +212,50 @@ module seed_ctrl #(
 
     localparam S_IDLE = 4'd0, S_ADD = 4'd1, S_STEP = 4'd2, S_LATCH = 4'd3, S_DIV = 4'd4,
                S_WAIT = 4'd5, S_TGT = 4'd6, S_CELL = 4'd7, S_WALK = 4'd8, S_EMIT = 4'd9,
-               S_MOD = 4'd10, S_WRITE = 4'd11, S_NEXT = 4'd12, S_DIV0 = 4'd13;
+               S_MOD = 4'd10, S_WRITE = 4'd11, S_NEXT = 4'd12, S_DIV0 = 4'd13, S_ORB = 4'd14;
     reg [3:0] st = S_IDLE;
 
     wire [6:0] nlast1 = {1'b0, nlast} + 7'd1;
     // families whose cells are dead / alive / dying: the soup is 0 or 1, the palette runs backwards
     wire       two = (fam == {1'b0, FAM_GEN}) || (fam == FAM_TOPO);
+    wire       blocks = (fam == FAM_GS);
+    // Lenia: the rule word's bit 34 (smask[8]) says gliders, bits 37..35 (thr[1:0], flag) how many
+    wire       lenia  = (LENIA != 0) && (fam == 3'd7);
+    wire       orbs   = smask[8];
+    reg [31:0] nz;                  // noise: a second LFSR, 8 steps per cell
+    reg [5:0]  px, py;              // place in the tile
+    reg [3:0]  tx;
+    reg [2:0]  ty;
+    reg [4:0]  ox, oy;              // the tile's glider: corner,
+    reg [2:0]  ori;                 //   transposed, rows turned over, columns turned over
+    wire       forced = orbs ? (tx == {1'b0, h0[14:12]} && ty == {1'b0, h0[16:15]})
+                             : (x[8:4] == {1'b0, h0[15:12]} && y[7:4] == {1'b0, h0[18:16]});
+    wire [4:0] oxc = (ox > 5'd20) ? ox - 5'd11 : ox;
+    wire [4:0] oyc = (oy > 5'd20) ? oy - 5'd11 : oy;
+    wire [6:0] lx = {1'b0, px} - {2'b0, oxc};
+    wire [6:0] ly = {1'b0, py} - {2'b0, oyc};
+    wire       inside = !lx[6] && lx < 7'd20 && !ly[6] && ly < 7'd20;
+    wire [4:0] fx5 = ori[2] ? 5'd19 - lx[4:0] : lx[4:0];
+    wire [4:0] fy5 = ori[1] ? 5'd19 - ly[4:0] : ly[4:0];
+    wire [4:0] orow = ori[0] ? fx5 : fy5;
+    wire [4:0] ocol = ori[0] ? fy5 : fx5;
+    reg  [8:0] orb_a;
+    reg        orb_in;
+    wire [7:0] orb_q;
+    generate if (LENIA != 0) begin : g_orb
+        lenia_orb u_orb (.clk(clk), .a(orb_a), .q(orb_q));
+    end else begin : g_no_orb
+        assign orb_q = 8'd0;
+    end endgenerate
+    function [31:0] fwd8(input [31:0] v);
+        integer n;
+        begin
+            fwd8 = v;
+            for (n = 0; n < 8; n = n + 1) fwd8 = {1'b0, fwd8[31:1]} ^ (fwd8[0] ? POLY : 32'd0);
+        end
+    endfunction
+    wire [8:0] xe = symx ? xf : x;
+    wire [7:0] ye = symy ? yf : y;
 
     always @(posedge clk) begin
         iwe <= 1'b0;
@@ -256,6 +301,21 @@ module seed_ctrl #(
                     dens   <= (ovr_rule[2:0] == 3'd0 || ovr_rule[2:0] == FAM_TOPO) ?
                               {2'b0, 3'd3 + {1'b0, h0[11:10]}, 4'b0} : 9'd256;
                 end
+                if (ovr && ovr_rule[2:0] == FAM_GS) begin
+                    region <= 1'b0;
+                    dens   <= 9'd4 << h0[11:10];        // 4, 8, 16, 32
+                end
+                if (LENIA != 0 && ovr && ovr_rule[2:0] == 3'd7) begin
+                    region <= 1'b0; symx <= 1'b0; symy <= 1'b0;
+                    if (ovr_rule[34]) case (ovr_rule[37:35])
+                        3'd0: dens <= 9'd0;   3'd1: dens <= 9'd9;   3'd3: dens <= 9'd81;
+                        3'd4: dens <= 9'd166; default: dens <= 9'd30;
+                    endcase else case (ovr_rule[36:35])
+                        2'd0: dens <= 9'd3;   2'd1: dens <= 9'd7;   2'd2: dens <= 9'd17;
+                        default: dens <= 9'd34;
+                    endcase
+                end
+                nz <= h1 | 32'd1;
                 xth <= (W / 2) - {5'b0, d_hw}; yth <= (H / 2) - {4'b0, d_hh};
                 pperm <= h0[21:19];
                 case (h0[23:22])
@@ -283,10 +343,12 @@ module seed_ctrl #(
             end
             S_WAIT: begin
                 x <= 0; xf <= 0; y <= 0; yf <= 0; rbn <= 0; rbf <= 0; ia <= 0; pos <= 0;
+                px <= 0; py <= 0; tx <= 0; ty <= 0;
                 if (!hold) st <= S_TGT;
             end
             S_TGT: if (!pause) begin
-                tgt <= (symy ? rbf : rbn) + (symx ? xf : x);
+                tgt <= blocks ? {ye[7:3], xe[8:3]} : lenia ? (orbs ? {ty, tx} : {y[7:4], x[8:4]}) :
+                       (symy ? rbf : rbn) + (symx ? xf : x);
                 st  <= S_CELL;
             end
             S_CELL: begin
@@ -304,22 +366,35 @@ module seed_ctrl #(
             end
             S_EMIT: begin
                 v  <= s[21:16];
-                on <= ({1'b0, s[31:24]} < dens) && (!region || (xf >= xth && yf >= yth));
+                on <= lenia ? ({1'b0, s[31:24]} < dens) || forced :
+                              ({1'b0, s[31:24]} < dens) && (!region || (xf >= xth && yf >= yth));
+                ox <= s[20:16]; oy <= s[15:11]; ori <= s[10:8];
                 st <= S_MOD;
             end
             S_MOD: begin
-                if (!two && v > nlast) v <= v - nlast1[5:0];
+                orb_in <= inside;
+                orb_a  <= {orow, 4'b0} + {2'b0, orow, 2'b0} + {4'b0, ocol};       // 20 * row + column
+                if (lenia) st <= S_ORB;
+                else if (!two && !blocks && v > nlast) v <= v - nlast1[5:0];
                 else st <= S_WRITE;
             end
+            S_ORB: st <= S_WRITE;                   // the glider table answers
             S_WRITE: begin
                 iwe   <= 1'b1;
                 iaddr <= ia;
-                idata <= !on ? 6'd0 : two ? 6'd1 : v;
+                idata <= lenia ? (!on ? 8'd0 : !orbs ? nz[31:24] : orb_in ? orb_q : 8'd0) :
+                         !on ? 8'd0 : two ? 8'd1 : blocks ? {3'b001, v[4:0]} : {2'b0, v};
+                nz    <= fwd8(nz);
                 st    <= S_NEXT;
             end
             S_NEXT: begin
                 ia <= ia + 1'b1;
                 st <= S_TGT;
+                if (x == W - 1) begin
+                    px <= 0; tx <= 0;
+                    if (py == 6'd39) begin py <= 0; ty <= ty + 3'd1; end else py <= py + 6'd1;
+                end else if (px == 6'd39) begin px <= 0; tx <= tx + 4'd1; end
+                else px <= px + 6'd1;
                 if (x == W - 1) begin
                     x <= 0; xf <= 0; y <= y + 8'd1; rbn <= rbn + W;
                     if (y < H / 2 - 1)       begin yf <= yf + 8'd1; rbf <= rbf + W; end

@@ -1,6 +1,6 @@
-// Written by model/v2/demo_rules.py: the rule words of odd seeds in the lcd2 build.
+// Written by model/v2/demo_rules.py: the rule words of seeds 1, 5, 9, ... in the lcd2 build.
 module demo_rules (
-    input  wire [4:0]  i,           // seed[5:1]
+    input  wire [4:0]  i,           // seed[6:2]
     output reg  [62:0] rule
 );
     always @* case (i)
@@ -29,7 +29,7 @@ module demo_rules (
         5'd22: rule = 63'h400000096ad853f4;    // tug11 F16c K05a p1 m7e
         5'd23: rule = 63'h7024001882201481;    // speak-cyc3 m03 a1>>1 polar
         5'd24: rule = 63'h502400000001fa02;    // flow64 a1>>1 +0 polar
-        5'd25: rule = 63'h4000000043087ffd;    // topo B184 S010 n16
+        5'd25: rule = 63'h400000076d297ffd;    // topo B094 S1db n48
         5'd26: rule = 63'h6134001021383059;    // speak-cyc7 me0 a5>>1 bandy
         5'd27: rule = 63'h4801c6000001fbf3;    // bz wet
         5'd28: rule = 63'h4000000872a04ffc;    // tug10 F150 K01c p1 mff

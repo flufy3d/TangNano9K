@@ -69,8 +69,12 @@ module ca_engine #(
 );
     localparam [2:0] FAM_GEN = 3'd0, FAM_CYC = 3'd1, FAM_ADD = 3'd2, FAM_BZ = 3'd3,
                      FAM_TUG = 3'd4, FAM_TOPO = 3'd5;
-    wire is_tug  = fam[2] && !fam[0];
-    wire is_topo = fam[2] &&  fam[0];
+    // The family only changes between worlds. A copy of its own keeps the long way from where it
+    // is decoded out of the engine's paths.
+    reg [2:0] fam_r = 0;
+    always @(posedge clk) fam_r <= fam;
+    wire is_tug  = fam_r[2] && !fam_r[0];
+    wire is_topo = fam_r[2] &&  fam_r[0];
     localparam [AW-1:0] CEN_START = W + 2;         // p value whose tick loads the first centre
 
     // ------------------------------------------------------------ control
@@ -212,7 +216,7 @@ module ca_engine #(
     end
 
     // ------------------------------------------------------------ S2: per-neighbour tests
-    wire [5:0] target  = (fam == FAM_CYC || is_tug) ? succ1 : 6'd1;
+    wire [5:0] target  = (fam_r == FAM_CYC || is_tug) ? succ1 : 6'd1;
     wire [5:0] target2 = is_tug ? pred1 : 6'd63;      // BZ: ill neighbours, TUG: one state behind
     reg [7:0] hit, nzb, illb;
     reg [6:0] ps [0:3];
@@ -280,7 +284,7 @@ module ca_engine #(
         scnt <= is_topo ? shape : is_tug ? ill_w : cnt_w;
         infc <= pop8(nzb & ~illb);
         illc <= ill_w;
-        tot  <= (ps[0] + ps[1]) + (ps[2] + ps[3]) + ((fam[1:0] == 2'd3 || flag) ? c2 : 6'd0);
+        tot  <= (ps[0] + ps[1]) + (ps[2] + ps[3]) + ((fam_r[1:0] == 2'd3 || flag) ? c2 : 6'd0);
         c3 <= c2; succ3 <= succ2; pred3 <= pred2; v3 <= v2;
     end
 
@@ -291,7 +295,7 @@ module ca_engine #(
     wire [7:0] inf  = tot[9:3] + inc;
     reg  [5:0] nv;
     always @* begin
-        casez (fam)
+        casez (fam_r)
             FAM_GEN, 3'b1?1:            // and TOPO
                 if (c3 == 6'd1)      nv = shit ? 6'd1 : succ3;
                 else if (c3 == 6'd0) nv = bhit ? 6'd1 : 6'd0;

@@ -1,11 +1,11 @@
-"""Picks the rules that the lcd2 build shows on odd seeds and writes them out:
+"""Picks the discrete rules that the lcd2 build shows on seeds 1, 5, 9, ... and writes them out:
 
     python demo_rules.py            -> demo_table.py  and  ../../src/demo_rules.v
     python demo_rules.py again      -> ../../src/demo_rules.v from the demo_table.py there is
 
 The engine has rule families that no seed reaches yet (the seed map in seed_ctrl.v is still the v1
-one). Until the v2 seed map is in hardware, top_lcd2 gives every odd seed a rule from a table of 32:
-seed[5:1] is the table index, and the seed still decides the palette and the symmetry of the soup,
+one). Until the v2 seed map is in hardware, top_lcd2 gives every seed that is 1 above a
+multiple of 4 a rule from a table of 32: seed[6:2] is the table index, and the seed still decides the palette and the symmetry of the soup,
 as with a rule sent over the serial port; the soup covers the whole grid (bit 62 of the rule word),
 since many v1 layouts are a small patch in the middle. This script fills that table.
 
@@ -72,7 +72,7 @@ def fill(slot):
         G = genome(gen, gseed)
         if want(G) and wv.rule_word(G, wet) is not None:
             tried += 1
-            if all(audition(2 * slot + 1 + 2 * SLOTS * j, G, wet) == "ok" for j in range(TESTS)):
+            if all(audition(4 * slot + 1 + 4 * SLOTS * j, G, wet) == "ok" for j in range(TESTS)):
                 print(f"slot {slot} found after {tried}", file=sys.stderr, flush=True)
                 return slot, gen, gseed, wet, wv.rule_word(G, wet, True), G["desc"], tried
         gseed += 1
@@ -80,8 +80,8 @@ def fill(slot):
 
 def write_verilog(table):
     with open(os.path.join(HERE, "..", "..", "src", "demo_rules.v"), "w", newline="\n") as f:
-        f.write("// Written by model/v2/demo_rules.py: the rule words of odd seeds in the lcd2 build.\n")
-        f.write("module demo_rules (\n    input  wire [4:0]  i,           // seed[5:1]\n"
+        f.write("// Written by model/v2/demo_rules.py: the rule words of seeds 1, 5, 9, ... in the lcd2 build.\n")
+        f.write("module demo_rules (\n    input  wire [4:0]  i,           // seed[6:2]\n"
                 "    output reg  [62:0] rule\n);\n    always @* case (i)\n")
         for slot, (gen, gseed, wet, word) in enumerate(table):
             desc = genome(gen, gseed)["desc"] + (" wet" if wet else "")
@@ -98,8 +98,8 @@ def main():
     with Pool(max(1, (os.cpu_count() or 2) - 1)) as pool:
         rows = sorted(pool.imap_unordered(fill, range(SLOTS)))
     with open(os.path.join(HERE, "demo_table.py"), "w", newline="\n") as f:
-        f.write('"""Written by demo_rules.py: the rules of odd seeds in the lcd2 build.\n'
-                'DEMO[seed[5:1]] = (generator in world.py, genome seed, wet, rule word)."""\n')
+        f.write('"""Written by demo_rules.py: the rules of seeds 1, 5, 9, ... in the lcd2 build.\n'
+                'DEMO[seed[6:2]] = (generator in world.py, genome seed, wet, rule word)."""\n')
         f.write("DEMO = [\n")
         for slot, gen, gseed, wet, word, desc, tried in rows:
             f.write(f'    ("{gen}", {gseed:#x}, {wet}, {word:#018x}),    # {slot:2d} {desc}{" wet" if wet else ""}\n')

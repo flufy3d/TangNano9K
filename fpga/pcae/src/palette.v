@@ -2,9 +2,18 @@
 //   style 0: black -> colour -> white "heat" ramp, channel order permuted by pperm
 //   style 1: three triangle waves with seeded phase / frequency (optionally cycling)
 // Bit-exact with palette_lut() in model/ca_core.py.
-module palette (
+//
+// With TONE = 1 there are seven stages and a second way in: while tone_en is high the 8-bit `tone`
+// (given together with c) is the position on the palette itself, state scaling and rotation are
+// left out, and the colour fades to black below a tone of 32: rgb * tone / 32. This is how the
+// continuous worlds are shown (HwGs.image() in model/v2/world.py).
+module palette #(
+    parameter TONE = 0
+) (
     input  wire        clk,
     input  wire [5:0]  c,
+    input  wire        tone_en,
+    input  wire [7:0]  tone,
     input  wire        is_gen,      // Generations family: state 1 is the hot end
     input  wire [7:0]  pk,
     input  wire        pstyle,
@@ -41,7 +50,10 @@ module palette (
     end
 
     // P2: t, and 3 * t for the ramp (worked out here so that the last stage is only selection)
-    wire [7:0] t_w = (is_gen ? ~m : m) + cyc;
+    reg  [7:0] td1, td2, td3;
+    always @(posedge clk) begin td1 <= tone; td2 <= td1; td3 <= td2; end
+    wire       toned = (TONE != 0) && tone_en;
+    wire [7:0] t_w = toned ? td3 : (is_gen ? ~m : m) + cyc;
     reg [7:0] t;
     reg [9:0] t3;
     reg       z2;
@@ -73,6 +85,39 @@ module palette (
     wire [7:0] u_b = (pf2[2] ? {t[6:0], 1'b0} : t) + ph_b;
     wire [23:0] wave = {u_r[6:0] ^ {7{u_r[7]}}, 1'b0, u_g[6:0] ^ {7{u_g[7]}}, 1'b0, u_b[6:0] ^ {7{u_b[7]}}, 1'b0};
 
-    always @(posedge clk)
-        rgb <= (zblack && z2) ? 24'd0 : (pstyle ? wave : ramp);
+    wire [23:0] rgb_w = (zblack && z2) ? 24'd0 : (pstyle ? wave : ramp);
+    generate if (TONE != 0) begin : g_fade
+        // rgb * tone[4:0] / 32 as two partial products, like the state scaling above
+        reg  [23:0] rgb5, rgb6;
+        reg  [7:0]  t5;
+        reg         f6;
+        wire [10:0] ar_w /* synthesis syn_dspstyle = "logic" */;
+        wire [10:0] ag_w /* synthesis syn_dspstyle = "logic" */;
+        wire [10:0] ab_w /* synthesis syn_dspstyle = "logic" */;
+        wire [9:0]  br_w /* synthesis syn_dspstyle = "logic" */;
+        wire [9:0]  bg_w /* synthesis syn_dspstyle = "logic" */;
+        wire [9:0]  bb_w /* synthesis syn_dspstyle = "logic" */;
+        assign ar_w = rgb5[23:16] * t5[2:0];
+        assign ag_w = rgb5[15:8]  * t5[2:0];
+        assign ab_w = rgb5[7:0]   * t5[2:0];
+        assign br_w = rgb5[23:16] * t5[4:3];
+        assign bg_w = rgb5[15:8]  * t5[4:3];
+        assign bb_w = rgb5[7:0]   * t5[4:3];
+        reg  [10:0] ar, ag, ab;
+        reg  [9:0]  br, bg, bb;
+        wire [12:0] fr_w = {2'b0, ar} + {br, 3'b0};
+        wire [12:0] fg_w = {2'b0, ag} + {bg, 3'b0};
+        wire [12:0] fb_w = {2'b0, ab} + {bb, 3'b0};
+        always @(posedge clk) begin
+            rgb5 <= rgb_w;
+            t5   <= t;
+            ar <= ar_w; ag <= ag_w; ab <= ab_w;
+            br <= br_w; bg <= bg_w; bb <= bb_w;
+            rgb6 <= rgb5;
+            f6   <= toned && (t5[7:5] == 3'd0);
+            rgb  <= f6 ? {fr_w[12:5], fg_w[12:5], fb_w[12:5]} : rgb6;
+        end
+    end else begin : g_plain
+        always @(posedge clk) rgb <= rgb_w;
+    end endgenerate
 endmodule

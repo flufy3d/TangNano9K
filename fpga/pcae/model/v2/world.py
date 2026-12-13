@@ -667,6 +667,75 @@ def gs_step(u, v, F, FK, wind):
     return np.clip(u2, 0, GS_ONE), np.clip(v2, 0, GS_ONE)
 
 
+GS_FAM = 6                  # the family code of Gray-Scott in the hardware's rule word
+
+
+def gs_word(F, K, wind=0, grad=0, sub=5):
+    """A Gray-Scott rule as the rule word of pcae2_core (seed_ctrl's ovr_rule). The family code is 6
+    and the fields of the discrete rules carry, from bit 0 up:
+    fam 3 | F 14 (nmask, nlast) | K 14 (bmask, smask[4:0]) | - 5 | passes per generation 4 (thr) |
+    wind 2 (k1) | grad 2 (k2)."""
+    assert 0 < F < 1 << 14 and 0 < K < 1 << 14 and wind in (0, 1, 2) and grad in (0, 1, 2) and 1 <= sub <= 15
+    return GS_FAM | F << 3 | K << 17 | sub << 36 | wind << 40 | grad << 42
+
+
+class HwGs:
+    """The Gray-Scott world pcae2_core builds from a v1 seed and such a rule word.
+    P, soup = seedmap.derive(seed). The seed gives the layout and the palette, the word the chemistry.
+
+    The start is all u = 1, v = 0 except for blocks of 8 x 8 cells with u = 1/2 and v between 1/4 and
+    1/2. Block (bx, by) takes its random bits from the soup LFSR 16 * (64 * by + bx) steps on (the
+    place cell 64 * by + bx has in a v1 soup); P["dens_gs"] of 256 blocks are seeded, and a symmetric
+    seed folds the cell coordinates before they are cut into blocks. A cell is the 32-bit word
+    u << 16 | v. One generation is `sub` steps of gs_step()."""
+
+    def __init__(self, P, soup, word):
+        self.P = P
+        self.F0, self.K0 = word >> 3 & 0x3FFF, word >> 17 & 0x3FFF
+        self.sub, self.wind, self.grad = word >> 36 & 15, word >> 40 & 3, word >> 42 & 3
+        nblk = 64 * ((H - 1) // 8 + 1)
+        states = np.empty(nblk, dtype=np.uint32)
+        s = soup
+        for k in range(nblk):
+            states[k] = s
+            for _ in range(16):
+                s = lfsr_fwd(s)
+        xf = np.where(XS < W // 2, XS, W - 1 - XS)
+        yf = np.where(YS < H // 2, YS, H - 1 - YS)
+        sx = xf if P["sym"] & 1 else XS
+        sy = yf if P["sym"] & 2 else YS
+        st = states[(sy >> 3) * 64 + (sx >> 3)].astype(np.int64)
+        on = (st >> 24) < P["dens_gs"]
+        self.u = np.where(on, 32768, GS_ONE).astype(np.int64)
+        self.v = np.where(on, 16384 + (((st >> 16) & 31) << 9), 0).astype(np.int64)
+        F = np.full((H, W), self.F0, np.int64)
+        K = np.full((H, W), self.K0, np.int64)
+        if self.grad == 1:
+            F = F + (XS - W // 2) * 2
+        elif self.grad == 2:
+            F = F + (((XS - W // 2) * 13) >> 2)
+            K = K + (((YS - H // 2) * 13) >> 3)
+        assert F.min() > 0 and (F + K).max() < 1 << 15
+        self.F, self.FK = F, F + K
+
+    def step(self):
+        for _ in range(self.sub):
+            self.u, self.v = gs_step(self.u, self.v, self.F, self.FK, self.wind)
+
+    def words(self):
+        return (self.u << 16) | self.v
+
+    def tone(self):
+        return np.minimum(255, (self.v * 3) >> 8)
+
+    def image(self):
+        """RGB as the hardware shows it: the tone through the seed's palette (never cycling), fading
+        to black below a tone of 32."""
+        P, t = self.P, self.tone()
+        rgb = palette_rgb(dict(pstyle=P["pstyle"], pperm=P["pperm"] % 6, pfreq=P["pfreq"], pphase=P["pphase"]), t)
+        return np.where((t < 32)[..., None], (rgb * t[..., None]) >> 5, rgb).astype(np.uint8)
+
+
 LENIA_RMAX = 13
 BELL = np.array([round(127 * (2 * np.exp(-((i / 64.0) ** 2) / 2) - 1)) for i in range(256)], dtype=np.int64)
 
@@ -683,9 +752,104 @@ def lenia_kernel(R, betas):
 def lenia_growth(mu, sig, dt):
     """1024-entry table: change of an 8-bit cell when its neighbourhood level is idx/1024.
     mu is scaled by 1024, sig by 16384, dt by 255."""
-    isig = 262144 // sig
+    return lenia_growth_i(mu, 262144 // sig, dt)
+
+
+def lenia_growth_i(mu, isig, dt):
+    """The same table from 1 / sigma, as the hardware is given it: isig = 262144 // sig."""
     z = np.minimum((np.abs(np.arange(1024) - mu) * isig) >> 8, 255)
     return (BELL[z] * dt + 64) >> 7
+
+
+# ------------------------------------------------------------------ Lenia as lcd2 runs it
+LENIA_FAM = 7               # the family code of Lenia in the hardware's rule word
+LENIA_KERNELS = [(R, b) for R in (11, 13) for b in LENIA_BETAS]     # the hardware's kernel table
+LENIA_TILE = 40             # orbs start one to a tile of this size
+ORB_DENS = [0, 9, 30, 81, 166]      # tiles of 256 with an orb, besides the one that always has one
+NOISE_DENS = [3, 7, 17, 34]         # blocks of 16 x 16 cells of 256 filled with noise, besides the one
+
+
+def lenia_word(kern, mu, isig, dt, init, count):
+    """A Lenia rule as the rule word of pcae2_core (seed_ctrl's ovr_rule). The family code is 7, then
+    from bit 3 up: mu 10 (scaled by 1024) | isig 11 (262144 // sigma, sigma scaled by 16384) |
+    dt 6 (scaled by 255) | kernel 4 (index into LENIA_KERNELS) | init 1 (1: orbs, 0: noise) |
+    count 3 (index into ORB_DENS or NOISE_DENS)."""
+    assert 0 <= mu < 1024 and 0 < isig < 2048 and 0 < dt < 64 and 0 <= kern < len(LENIA_KERNELS)
+    assert init in (0, 1) and 0 <= count < len(ORB_DENS if init else NOISE_DENS)
+    return LENIA_FAM | mu << 3 | isig << 13 | dt << 24 | kern << 30 | init << 34 | count << 35
+
+
+class HwLenia:
+    """The Lenia world pcae2_core builds from a v1 seed and such a rule word.
+    P, soup = seedmap.derive(seed). The word gives the rule and how the world starts, the seed where
+    things start and the palette. A cell is 0..255; the grid wraps around at all four edges.
+
+    Orbs (init 1): the grid is cut into tiles of 40 x 40 cells. Tile (tx, ty) takes its random bits
+    from the soup LFSR 16 * (16 * ty + tx) steps on: it holds an orb if bits 31..24 are below the
+    density, or if it is the tile (h0[14:12], h0[16:15]); the orb's corner is at (bits 20..16,
+    bits 15..11) in the tile, each less 11 if above 20; bits 10..8 turn it as World does.
+    Noise (init 0): blocks of 16 x 16 cells, block (bx, by) from the LFSR 16 * (32 * by + bx) steps on,
+    filled if bits 31..24 are below the density or if it is block (h0[15:12], h0[18:16]). A filled cell
+    is the top byte of a second LFSR that starts at h1 | 1 and moves 8 steps per cell of the grid."""
+
+    def __init__(self, P, soup, word):
+        self.P = P
+        self.mu, self.isig, self.dt = word >> 3 & 1023, word >> 13 & 2047, word >> 24 & 63
+        self.kern_i, self.init, self.count = word >> 30 & 15, word >> 34 & 1, word >> 35 & 7
+        R, betas = LENIA_KERNELS[self.kern_i]
+        self.kern = lenia_kernel(R, betas)
+        self.lut = lenia_growth_i(self.mu, self.isig, self.dt)
+        self.inv = (1024 << 26) // (255 * int(self.kern.sum()))
+        pad = np.zeros((H + 2 * LENIA_RMAX, W + 2 * LENIA_RMAX))
+        pad[:2 * LENIA_RMAX + 1, :2 * LENIA_RMAX + 1] = self.kern[::-1, ::-1]
+        self.kf = rfft2(pad)
+        h0, h1 = P["h0"], P["h1"]
+        states = np.empty(512, dtype=np.int64)
+        s = soup
+        for k in range(512):
+            states[k] = s
+            for _ in range(16):
+                s = lfsr_fwd(s)
+        if self.init:
+            T = LENIA_TILE
+            tx, ty, px, py = XS // T, YS // T, XS % T, YS % T
+            st = states[ty * 16 + tx]
+            on = ((st >> 24) < ORB_DENS[self.count]) | ((tx == (h0 >> 12 & 7)) & (ty == (h0 >> 15 & 3)))
+            ox, oy, o = st >> 16 & 31, st >> 11 & 31, st >> 8 & 7
+            lx, ly = px - np.where(ox > 20, ox - 11, ox), py - np.where(oy > 20, oy - 11, oy)
+            inside = (lx >= 0) & (lx < 20) & (ly >= 0) & (ly < 20)
+            lx, ly = np.where(o & 4, 19 - lx, lx), np.where(o & 2, 19 - ly, ly)
+            ry, rx = np.where(o & 1, lx, ly), np.where(o & 1, ly, lx)
+            a = np.where(on & inside, ORB[np.clip(ry, 0, 19), np.clip(rx, 0, 19)], 0)
+        else:
+            bx, by = XS >> 4, YS >> 4
+            st = states[by * 32 + bx]
+            on = ((st >> 24) < NOISE_DENS[self.count]) | ((bx == (h0 >> 12 & 15)) & (by == (h0 >> 16 & 7)))
+            noise = np.empty(N, dtype=np.int64)
+            n = h1 | 1
+            for i in range(N):
+                noise[i] = n >> 24
+                for _ in range(8):
+                    n = lfsr_fwd(n)
+            a = np.where(on, noise.reshape(H, W), 0)
+        self.a = a.astype(np.int64)
+
+    def step(self):
+        p = np.pad(self.a, LENIA_RMAX, mode="wrap").astype(np.float64)
+        full = irfft2(rfft2(p) * self.kf, s=p.shape)
+        U = np.rint(full[2 * LENIA_RMAX:2 * LENIA_RMAX + H, 2 * LENIA_RMAX:2 * LENIA_RMAX + W]).astype(np.int64)
+        self.a = np.clip(self.a + self.lut[np.minimum((U * self.inv) >> 26, 1023)], 0, 255)
+
+    def words(self):
+        return self.a
+
+    def tone(self):
+        return self.a
+
+    def image(self):
+        P, t = self.P, self.tone()
+        rgb = palette_rgb(dict(pstyle=P["pstyle"], pperm=P["pperm"] % 6, pfreq=P["pfreq"], pphase=P["pphase"]), t)
+        return np.where((t < 32)[..., None], (rgb * t[..., None]) >> 5, rgb).astype(np.uint8)
 
 
 # ------------------------------------------------------------------ entropy

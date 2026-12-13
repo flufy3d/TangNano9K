@@ -84,7 +84,8 @@ module pcae_core #(
     // ------------------------------------------------------------ world
     wire        w_busy, iwe, eng_busy, eng_done, eng_we;
     wire [15:0] iaddr, eng_raddr, eng_waddr, changed;
-    wire [5:0]  idata, eng_wdata, ram_q;
+    wire [5:0]  eng_wdata, ram_q;
+    wire [7:0]  idata;
     wire [2:0]  fam;
     wire [1:0]  k1, k2, pcycle;
     wire [7:0]  nmask, pk, ph_r, ph_g, ph_b;
@@ -165,7 +166,7 @@ module pcae_core #(
         .clk(clk),
         .we(w_busy ? iwe : eng_we),
         .waddr(w_busy ? iaddr : eng_waddr),
-        .wdata(w_busy ? idata : eng_wdata),
+        .wdata(w_busy ? idata[5:0] : eng_wdata),
         .raddr(ph ? eng_raddr : disp_addr),
         .rdata(ram_q)
     );
@@ -182,7 +183,7 @@ module pcae_core #(
     wire [7:0] cyc = (pcycle == 2'd0) ? 8'd0 : (pcycle == 2'd1) ? frame[8:1] : frame[9:2];
     wire [23:0] pal_rgb;
     palette u_pal (
-        .clk(clk), .c(cell_q), .is_gen(fam == 3'd0), .pk(pk), .pstyle(pstyle), .zblack(zblack),
+        .clk(clk), .c(cell_q), .tone_en(1'b0), .tone(8'd0), .is_gen(fam == 3'd0), .pk(pk), .pstyle(pstyle), .zblack(zblack),
         .pperm(pperm), .ph_r(ph_r), .ph_g(ph_g), .ph_b(ph_b), .pf2(pf2), .cyc(pstyle ? cyc : 8'd0), .rgb(pal_rgb)
     );
 

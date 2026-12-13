@@ -9,7 +9,8 @@ set_device GW1NR-LV9QN88PC6/I5 -name GW1NR-9C
 if {$target eq "psram_test"} {
     add_file src/psram.v
 } elseif {$target eq "lcd2"} {
-    foreach f {pcae2_core row_xfer psram seed_ctrl ca_engine grid_ram palette demo_rules} { add_file src/$f.v }
+    foreach f {pcae2_core row_xfer psram seed_ctrl ca_engine gs_engine lenia_engine lenia_rom grid_ram palette
+               demo_rules gs_rules lenia_rules} { add_file src/$f.v }
 } else {
     foreach f {pcae_core seed_ctrl ca_engine grid_ram palette} { add_file src/$f.v }
 }

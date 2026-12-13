@@ -1,6 +1,8 @@
 """The lcd2 build running on the board against the model, generation by generation.
 
-    python check_board.py [-p COM5] [-t seconds] [-n count] [--rule family:seed[:wet][:full] | --world seed] [--keep] [--plain]
+    python check_board.py [-p COM5] [-t seconds] [-n count]
+                          [--rule family:seed[:wet][:full] | --world seed | --gs F,K[,wind[,grad[,passes]]]
+                           | --lenia kernel,mu,isig,dt,init,count] [--keep] [--plain]
 
 The board sends "seed generation checksum" over its USB serial port after every generation and
 takes '+' as a press of the next-seed button. For each of `count` seeds this presses next, listens
@@ -15,8 +17,14 @@ sends the rule of that v2 world instead. The board then gives every seed that ru
 seed's own, keeping the seed's soup layout and palette, and the model here does the same. At the
 end the board goes back to the seeds' own rules unless --keep is given.
 
-Without a rule sent, odd seeds have the rule the board's table gives them (model/v2/demo_table.py);
---plain is for a build without that table (top_lcd2 with DEMO = 0).
+--gs sends a Gray-Scott rule (world.gs_word): every seed is then a Gray-Scott world (world.HwGs).
+
+--lenia sends a Lenia rule (world.lenia_word): every seed is then a Lenia world (world.HwLenia).
+
+Without a rule sent, three seeds in four take their rule from the board's tables, by seed[6:2]:
+seeds 1, 5, 9, ... a discrete rule (model/v2/demo_table.py), seeds 2, 6, 10, ... a Gray-Scott world
+(model/v2/gs_table.py), seeds 3, 7, 11, ... a Lenia world (model/v2/lenia_table.py).
+--plain is for a build without those tables (top_lcd2 with DEMO = 0).
 """
 import argparse, os, re, subprocess, sys
 
@@ -35,6 +43,8 @@ ap.add_argument("-t", "--seconds", type=float, default=3)
 ap.add_argument("-n", "--count", type=int, default=4)
 ap.add_argument("--rule")
 ap.add_argument("--world")
+ap.add_argument("--gs")
+ap.add_argument("--lenia")
 ap.add_argument("--keep", action="store_true")
 ap.add_argument("--plain", action="store_true")
 a = ap.parse_args()
@@ -58,6 +68,13 @@ elif a.world:
         sys.exit(f"world {a.world} ({w.describe()}) has no single rule the engine can run")
 if G:
     print(f"rule {G['desc']}{' wet' if WET else ''} = {WORD:016X}", flush=True)
+GSW = None                          # the word of a continuous world sent to the board
+if a.gs:
+    GSW = WORD = wv.gs_word(*[int(v, 0) for v in a.gs.split(",")])
+    print(f"Gray-Scott {a.gs} = {WORD:016X}", flush=True)
+if a.lenia:
+    GSW = WORD = wv.lenia_word(*[int(v, 0) for v in a.lenia.split(",")])
+    print(f"Lenia {a.lenia} = {WORD:016X}", flush=True)
 
 
 def listen(send):
@@ -71,16 +88,37 @@ def listen(send):
 
 ok = True
 for i in range(a.count):
-    got = listen(f"{WORD:016X}R" if G and i == 0 else "+")
+    got = listen(f"{WORD:016X}R" if WORD is not None and i == 0 else "+")
     if not got:
         print("nothing received"); ok = False; continue
     seed = max(got, key=lambda s: len(got[s]))          # the seed that was running while we listened
     gens = got[seed]
     P, soup = derive(seed)
+    gsw = GSW
+    if WORD is None and seed & 3 == 2 and not a.plain:  # the board's Gray-Scott table
+        from gs_table import GS
+        gsw = GS[(seed >> 2) & 31][-1]
+    if WORD is None and seed & 3 == 3 and not a.plain:  # the board's Lenia table
+        from lenia_table import LENIA
+        gsw = LENIA[(seed >> 2) & 31][-1]
+    if gsw is not None:
+        w = wv.HwGs(P, soup, gsw) if gsw & 7 == wv.GS_FAM else wv.HwLenia(P, soup, gsw)
+        bad, first_bad = 0, None
+        for n in range(1, max(gens) + 1):
+            w.step()
+            if n in gens and gens[n] != gen_hash(w.words()):
+                bad += 1
+                first_bad = first_bad or n
+        what = (f"Gray-Scott F {w.F0} K {w.K0} wind {w.wind} grad {w.grad}" if gsw & 7 == wv.GS_FAM else
+                f"Lenia kernel {w.kern_i} mu {w.mu} isig {w.isig} dt {w.dt} {'orbs' if w.init else 'noise'} {w.count}")
+        print(f"seed {seed:#x} {what}: {len(gens)} generations "
+              f"checked ({min(gens)}..{max(gens)}), {bad} wrong" + (f", first at {first_bad}" if bad else ""), flush=True)
+        ok = ok and bad == 0
+        continue
     Gs, wet, full = G, WET, FULL
-    if not Gs and seed & 1 and not a.plain:             # the board's own table
+    if not Gs and seed & 3 == 1 and not a.plain:        # the board's table of discrete rules
         from demo_table import DEMO
-        gen, gseed, wet, word = DEMO[(seed >> 1) & 31]
+        gen, gseed, wet, word = DEMO[(seed >> 2) & 31]
         Gs, full = getattr(wv, gen)(wv.Rng(gseed)), bool(word >> 62 & 1)
         assert wv.rule_word(Gs, wet, full) == word, "demo_table.py does not match world.py"
     if Gs:                                              # the soup follows the rule's states
@@ -99,7 +137,7 @@ for i in range(a.count):
     print(f"seed {seed:#x} fam{P['fam']} {P['name']}: {len(gens)} generations checked "
           f"({min(gens)}..{max(gens)}), {bad} wrong" + (f", first at {first_bad}" if bad else ""), flush=True)
     ok = ok and bad == 0
-if G and not a.keep:
+if WORD is not None and not a.keep:
     subprocess.run(["powershell", "-NoProfile", "-File", os.path.join(HERE, "read_uart.ps1"), "-Port", a.port,
                     "-Seconds", "0.2", "-Send", "X"], capture_output=True)
 print("PASS" if ok else "FAIL")

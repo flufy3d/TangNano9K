@@ -1,5 +1,5 @@
-"""Written by demo_rules.py: the rules of odd seeds in the lcd2 build.
-DEMO[seed[5:1]] = (generator in world.py, genome seed, wet, rule word)."""
+"""Written by demo_rules.py: the rules of seeds 1, 5, 9, ... in the lcd2 build.
+DEMO[seed[6:2]] = (generator in world.py, genome seed, wet, rule word)."""
 DEMO = [
     ("g_tug", 0x301, False, 0x4000000d82ac5ffc),    #  0 tug12 F156 K160 p1 mff
     ("g_gaze", 0x403, False, 0x43940014c32c5ce4),    #  1 listen-tug12 m4e a5>>0 quilt
@@ -26,7 +26,7 @@ DEMO = [
     ("g_tug", 0x1901, False, 0x400000096ad853f4),    # 22 tug11 F16c K05a p1 m7e
     ("g_gaze", 0x1a01, False, 0x7024001882201481),    # 23 speak-cyc3 m03 a1>>1 polar
     ("g_flow", 0x1b00, False, 0x502400000001fa02),    # 24 flow64 a1>>1 +0 polar
-    ("g_topo", 0x1c01, False, 0x4000000043087ffd),    # 25 topo B184 S010 n16
+    ("g_topo", 0x1c02, False, 0x400000076d297ffd),    # 25 topo B094 S1db n48
     ("g_gaze", 0x1d01, False, 0x6134001021383059),    # 26 speak-cyc7 me0 a5>>1 bandy
     ("g_bz", 0x1e00, True, 0x4801c6000001fbf3),    # 27 bz wet
     ("g_tug", 0x1f00, False, 0x4000000872a04ffc),    # 28 tug10 F150 K01c p1 mff

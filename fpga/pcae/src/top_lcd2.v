@@ -2,7 +2,8 @@
 //
 // 400 x 240 cells shown 2x; the grid lives in the in-package PSRAM.
 // S1 = previous seed, S2 = next seed (hold to auto-repeat).
-// Even seeds are the worlds of the v1 seed map; odd seeds show the newer rule families (DEMO).
+// The last two bits of the seed say what kind of world it is (DEMO): 0 a world of the v1 seed map,
+// 1 one of the newer discrete rule families, 2 Gray-Scott, 3 Lenia. The board starts with seed 2.
 module top_lcd2 #(
     parameter DEMO = 1              // 0: every seed takes its rule from the v1 seed map
 ) (
@@ -142,19 +143,26 @@ module top_lcd2 #(
     end
 
     // The seed map in seed_ctrl is still the v1 one and reaches only the four original families.
-    // Until the v2 map is in hardware, odd seeds take their rule from a table of 32 of the newer
-    // kinds (model/v2/demo_rules.py picks them), by seed[5:1]; the seed still decides the palette
-    // and the symmetry of the soup, which covers the whole grid (bit 62 of the table's words).
-    // A rule sent over the serial port goes before the table.
+    // Until the v2 map is in hardware, three seeds in four take their rule from a table of 32, by
+    // seed[6:2]: seeds 1, 5, 9, ... one of the newer discrete kinds (model/v2/demo_rules.py picks
+    // them; the soup covers the whole grid, bit 62 of the table's words), seeds 2, 6, 10, ... a
+    // Gray-Scott rule (model/v2/gs_rules.py) and seeds 3, 7, 11, ... a Lenia rule
+    // (model/v2/lenia_rules.py). The seed still decides the palette and the layout of the start.
+    // A rule sent over the serial port goes before the tables.
     wire [62:0] t_rule;
-    demo_rules u_demo (.i(cur_seed[5:1]), .rule(t_rule));
-    wire        t_on = (DEMO != 0) && cur_seed[0];
-    // Registered, to keep the table out of the paths into seed_ctrl: it looks at the rule some
+    wire [43:0] g_rule;
+    wire [37:0] l_rule;
+    demo_rules  u_demo (.i(cur_seed[6:2]), .rule(t_rule));
+    gs_rules    u_gsr  (.i(cur_seed[6:2]), .rule(g_rule));
+    lenia_rules u_lnr  (.i(cur_seed[6:2]), .rule(l_rule));
+    wire        t_on = (DEMO != 0) && (cur_seed[1:0] != 2'b00);
+    // Registered, to keep the tables out of the paths into seed_ctrl: it looks at the rule some
     // 200 clocks after the seed has changed or a serial command has asked for a rebuild.
     reg  [63:0] rule_r = 0;
     reg         ovr_r = 0;
     always @(posedge clk) begin
-        rule_r <= (x_ovr || DEMO == 0) ? x_rule : {1'b0, t_rule};
+        rule_r <= (x_ovr || DEMO == 0) ? x_rule : (cur_seed[1:0] == 2'b10) ? {20'b0, g_rule} :
+                  (cur_seed[1:0] == 2'b11) ? {26'b0, l_rule} : {1'b0, t_rule};
         ovr_r  <= x_ovr | t_on;
     end
 
@@ -162,7 +170,7 @@ module top_lcd2 #(
     wire        pclk, de, hs, vs;
     wire [1:0]  dith;
     // the world is built only once the memory has been configured
-    pcae2_core u_core (
+    pcae2_core #(.BOOT_SEED(DEMO != 0 ? 32'd2 : 32'd0)) u_core (
         .clk(clk), .rst(rst | boot_wait), .btn_prev_n(btn_prev_n), .btn_next_n(btn_next_n), .led_n(led_n),
         .pclk(pclk), .rgb(rgb), .de(de), .hs(hs), .vs(vs), .dith(dith),
         .x_prev(rx_stb && rx_byte == 8'h2D), .x_next(rx_stb && rx_byte == 8'h2B),

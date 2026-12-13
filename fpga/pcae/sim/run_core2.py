@@ -1,6 +1,7 @@
 """pcae2_core (grid in the PSRAM) against the model (needs iverilog):
 
-    python run_core2.py [full] [rule=<family>:<genome seed>[:wet][:full]] [seed ...]
+    python run_core2.py [full] [rule=<family>:<genome seed>[:wet][:full] | gs=F,K[,wind[,grad[,passes]]]
+                               | lenia=kernel,mu,isig,dt,init,count] [seed ...]
 
 By default a 200x120 world on a small raster, which takes a few minutes per seed; "full" runs the
 real 400x240 world on the real 800x480 raster, which takes the better part of an hour.
@@ -13,11 +14,17 @@ With rule= the worlds take their rule from a genome of model/v2/world.py (family
 topo, gaze or flow; the first genome from that seed on that the engine has), given to the core as
 its rule override; the soup layout and the palette stay those of the seed (":full": the soup
 covers the whole grid).
+
+With gs= the worlds are Gray-Scott worlds (HwGs in model/v2/world.py): F and K scaled by 65536, the
+drift of v (0..2), the gradient of F and K (0..2) and the steps per generation (default 5).
+With lenia= they are Lenia worlds (HwLenia), the numbers as world.lenia_word() takes them.
 """
 import os, re, subprocess, sys
 
 FULL = "full" in sys.argv[1:]
 RULE = next((a[5:] for a in sys.argv[1:] if a.startswith("rule=")), None)
+GS = next((a[3:] for a in sys.argv[1:] if a.startswith("gs=")), None)
+LENIA = next((a[6:] for a in sys.argv[1:] if a.startswith("lenia=")), None)
 if FULL:
     T = dict(W=400, H=240, H_ACT=800, H_FP=210, H_SYNC=20, H_BP=26, V_ACT=480, V_FP=22, V_SYNC=10, V_BP=13)
 else:
@@ -48,26 +55,37 @@ if RULE:
             break
         gseed += 1
     print(f"rule {G['desc']}{' wet' if WET else ''} (genome seed {gseed:#x}) = {WORD:016x}")
+if GS:
+    wv.set_size(W, H)
+    WORD = wv.gs_word(*[int(v, 0) for v in GS.split(",")])
+    print(f"Gray-Scott {GS} = {WORD:016x}")
+if LENIA:
+    wv.set_size(W, H)
+    WORD = wv.lenia_word(*[int(v, 0) for v in LENIA.split(",")])
+    print(f"Lenia {LENIA} = {WORD:016x}")
 
 IV = os.environ.get("IVERILOG", r"C:\msys64\ucrt64\bin\iverilog.exe")
 VVP = os.environ.get("VVP", r"C:\msys64\ucrt64\bin\vvp.exe")
 PRIM = os.environ.get("GOWIN_PRIM", r"D:\Tools\Gowin\Gowin_V1.9.12.04_x64\IDE\simlib\gw1n\prim_sim.v")
-SRC = ["pcae2_core.v", "row_xfer.v", "psram.v", "seed_ctrl.v", "ca_engine.v", "grid_ram.v", "palette.v"]
+SRC = ["pcae2_core.v", "row_xfer.v", "psram.v", "seed_ctrl.v", "ca_engine.v", "gs_engine.v", "lenia_engine.v",
+       "lenia_rom.v", "grid_ram.v", "palette.v"]
 GENS = 2
 
 
 def check(seed):
-    build = os.path.join(HERE, "sim_build", f"core2{'f' if FULL else ''}_{seed:x}" + (f"_{WORD:x}" if RULE else ""))
+    build = os.path.join(HERE, "sim_build", f"core2{'f' if FULL else ''}_{seed:x}" + (f"_{WORD:x}" if WORD else ""))
     os.makedirs(build, exist_ok=True)
     out = os.path.join(build, "tb_core2.vvp")
     subprocess.check_call([IV, "-g2005", "-s", "tb_core2", "-o", out, f"-Ptb_core2.SEED={seed}", f"-Ptb_core2.GENS={GENS}"]
-                          + ([f"-Ptb_core2.OVR=1", f"-Ptb_core2.RULE=64'h{WORD:x}"] if RULE else [])
+                          + ([f"-Ptb_core2.OVR=1", f"-Ptb_core2.RULE=64'h{WORD:x}"] if WORD else [])
                           + [f"-Ptb_core2.{k}={v}" for k, v in T.items()] + [
                            os.path.join(HERE, "tb_core2.v"), os.path.join(HERE, "hyperram_model.v")]
                           + [os.path.join(HERE, "..", "src", f) for f in SRC] + [PRIM])
     log = subprocess.run([VVP, out], cwd=build, capture_output=True, text=True).stdout
-    grid = lambda name: np.array([int(l, 16) for l in open(os.path.join(build, name))], dtype=np.uint8).reshape(H, W)
+    grid = lambda name: np.array([int(l, 16) for l in open(os.path.join(build, name))], dtype=np.int64).reshape(H, W)
     P, soup = derive(seed)
+    if GS or LENIA:
+        return check_cont(seed, P, soup, build, log, grid)
     if RULE:                                # the soup and the palette scale follow the rule's states
         P = override(P, G["kind"] in ("gen", "topo"), G["nlast"], FULL)
     g, _ = soup_grid(P, soup)
@@ -107,8 +125,28 @@ def check(seed):
     return all(v == 0 for v in res.values())
 
 
+def check_cont(seed, P, soup, build, log, grid):
+    w = wv.HwGs(P, soup, WORD) if GS else wv.HwLenia(P, soup, WORD)
+    res = {"soup": int((grid("soup.hex") != w.words()).sum())}
+    want = []
+    for _ in range(GENS):
+        w.step()
+        want.append(gen_hash(w.words()))
+    got_h = {int(n): int(h, 16) for n, h in re.findall(r"hash (\d+) ([0-9a-f]{8})", log)}
+    res["hash"] = sum(got_h.get(i + 1) != h for i, h in enumerate(want))
+    res["grid"] = int((grid("grid.hex") != w.words()).sum())
+    fb = np.array([int(l, 16) for l in open(os.path.join(build, "frame.hex"))], dtype=np.uint32).reshape(VA, HA)
+    got = np.stack([(fb >> 16) & 255, (fb >> 8) & 255, fb & 255], -1).astype(np.int32)
+    osd = np.zeros((VA, HA), bool); osd[24:80, 24:288] = True          # seed read-out area
+    ref = np.repeat(np.repeat(w.image(), S, 0), S, 1).astype(np.int32)
+    res["frame"] = int(((got != ref).any(-1) & ~osd).sum())
+    print(f"seed {seed:#x} " + (f"Gray-Scott sym{P['sym']} dens{P['dens_gs']}" if GS else "Lenia")
+          + f" pal{P['pstyle']}: mismatches {res}", flush=True)
+    return all(v == 0 for v in res.values())
+
+
 if __name__ == "__main__":
-    seeds = [int(a, 0) for a in sys.argv[1:] if a != "full" and not a.startswith("rule=")] or [0, 5, 4, 0x12]
+    seeds = [int(a, 0) for a in sys.argv[1:] if a != "full" and not a.startswith(("rule=", "gs=", "lenia="))] or [0, 5, 4, 0x12]
     ok = all([check(s) for s in seeds])
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)

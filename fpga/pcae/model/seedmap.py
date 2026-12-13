@@ -111,6 +111,8 @@ def derive(seed):
                  spd=4, pstyle=1, zblack=1)
 
     P["dens_gen"] = [48, 64, 80, 96][bits(h0, 11, 10)]
+    P["dens_gs"] = 4 << bits(h0, 11, 10)              # Gray-Scott: blocks seeded, of 256
+    P["h0"], P["h1"] = h0, h1
 
     # palette
     num, den = (255, max(1, P["nlast"])) if fam == FAM_GEN else (256, P["nlast"] + 1)

@@ -27,8 +27,8 @@ module tb_core2;
         .diag_clr(1'b0), .diag_early(), .diag_late(), .diag_timeout(), .diag_split(), .diag_lat1x(),
         .O_psram_ck(ck), .O_psram_ck_n(ck_n), .IO_psram_rwds(rwds), .IO_psram_dq(dq), .O_psram_cs_n(cs_n)
     );
-    hyperram_model #(.AB(19), .TCKD(4.0)) die0 (.ck(ck[0]), .cs_n(cs_n[0]), .reset_n(~rst), .dq(dq[7:0]),  .rwds(rwds[0]));
-    hyperram_model #(.AB(19), .TCKD(4.0)) die1 (.ck(ck[1]), .cs_n(cs_n[1]), .reset_n(~rst), .dq(dq[15:8]), .rwds(rwds[1]));
+    hyperram_model #(.AB(20), .TCKD(4.0)) die0 (.ck(ck[0]), .cs_n(cs_n[0]), .reset_n(~rst), .dq(dq[7:0]),  .rwds(rwds[0]));
+    hyperram_model #(.AB(20), .TCKD(4.0)) die1 (.ck(ck[1]), .cs_n(cs_n[1]), .reset_n(~rst), .dq(dq[15:8]), .rwds(rwds[1]));
 
     reg boot_wait = 1;
     always @(posedge clk) if (rst) boot_wait <= 1'b1; else if (!m_busy) boot_wait <= 1'b0;
@@ -44,15 +44,16 @@ module tb_core2;
         .m_wreq(m_wreq), .m_wdata(m_wdata), .m_rdata(m_rdata), .m_rvalid(m_rvalid)
     );
 
-    // cell (x, y) of grid copy b is word {b, y, x}; die 0 holds its low half, second byte last
-    task dump_grid(input [8*16-1:0] name, input b);
+    // cell (x, y) of grid copy b is word {b, y, x}; die 1 holds its high half, die 0 its low
+    // half, each the first byte first
+    task dump_grid(input [8*16-1:0] name, input [1:0] b);
         integer f, x, y;
-        reg [18:0] a;
+        reg [19:0] a;
         begin
             f = $fopen(name, "w");
             for (y = 0; y < H; y = y + 1) for (x = 0; x < W; x = x + 1) begin
-                a = {b, y[7:0], x[8:0], 1'b1};
-                $fdisplay(f, "%02x", die0.mem[a] & 8'h3F);
+                a = {b, y[7:0], x[8:0], 1'b0};
+                $fdisplay(f, "%02x%02x%02x%02x", die1.mem[a], die1.mem[a + 1], die0.mem[a], die0.mem[a + 1]);
             end
             $fclose(f);
         end
@@ -74,9 +75,9 @@ module tb_core2;
             if (want == 2) want = 1;
             np = 0;
         end
-        if (dut.eng_done) begin
+        if (gen_stb) begin                    // its last row is in the memory by now
             gens = gens + 1;
-            if (gens == GENS) begin dump_grid("grid.hex", ~dut.front); want = 2; end
+            if (gens == GENS) begin dump_grid("grid.hex", dut.newest); want = 2; end
         end
     end
     initial begin
