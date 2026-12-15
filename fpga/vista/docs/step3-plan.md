@@ -149,3 +149,42 @@ scratch）。`build.tcl lcd` 目标仍留空待渲染器源文件接入。
 - 下一步 3d：在 `vista_sky` 加入 `eval_stars_fixed`、`eval_planet_ring_fixed`、
   `eval_clouds_fixed`、`eval_aurora_fixed` 并与 `sky_full` 逐位对齐，再补相机/环境/
   种子控制器与连续帧板级对照。
+
+## 3c 优化与种子/相机控制器（2026-12-16，板级验证）
+
+- **乘法服务**：`vista_mul_srv` 改为 1 拍响应（请求拍 N → 响应 N+1），固定优先级
+  （raygen > sky > water > land > noise，任一客户端最多连续 3 次请求后必须等响应），
+  one-hot AND-OR 选通操作数，省去 2 拍输入寄存器级。
+- **射线生成**：`vista_raygen` 把每组 3 个独立乘积（`U*AY`、`R*AX`、`d14^2`）连续发射、
+  按序回收响应；扫描顺序把 120 行分成 0..39 / 40..79 / 80..119 三条带交错
+  （`y = band*40 + base`），真实 `ray_pix` 仍为光栅坐标，帧缓冲/哈希顺序不变。
+  Questa `tb_ray` 改为按 `ray_pix` 对照并检查 24000 个像素恰好各一次。
+- **水面引擎**：反射方向结果直接在 `ST_RX_DONE/ST_RY_DONE/ST_RZ_DONE` 锁存到 16-bit
+  `rx/ry/rz`，去掉 36-bit `raw_r` 及其捕获级；`tb_water` 通过。
+- **控制器**：`vista_sys` 增加 `BOOT_SEED` 参数（top_lcd 设为 1）与 `ext_frame_seed`
+  输入；top_lcd 状态机增加 `FS_LOAD`/`FS_HEIGHT`：种子改变时重装 VAL 表，等 SST
+  ready 后向高度单元发一次坐标 `(-6912, 4608)` 的查询（高度输入三路仲裁：
+  controller > march > land），按 `cam_y = max(589, h + 768)` 设置相机高度，然后用新
+  `loaded_seed` 渲染；串口回显 `loaded_seed`，因此换种子时先以旧种子完成当前帧，
+  再显示/上报新种子的完整帧。
+- **全顶层验证**：`tb_lcd` 连续两帧 `EBE1F02E`；渲染 hash_done 4.57M 周期（原 8.25M），
+  帧交换 5.45M 周期（原 8.77M）。单元测试 height/noise/norm/land/water/sky/ray/march 全部
+  PASS。
+- **板级验证（33.75 MHz，COM4 115200）**：种子 1 `00000001 … EBE1F02E`；串口发送 `+`
+  后种子 2 `00000002 … 21E3C34E`；再次 `+` 后种子 3 `00000003 … CBBF502D`（种子 3 的
+  相机 Y 从 589 抬到 791，验证了高度查询/净空路径）。
+- **综合/PnR**（含行交错扫描与控制器，最终构建）：8188 逻辑 / 5247 寄存器 / 25 BSRAM /
+  10 DSP、CLS 4268/4320、0 建立/0 保持违例、Fmax 38.13 MHz（33.75 MHz 约束，setup 余量
+  3.40 ns，最差路径 `u_land/gfac → ma18`，数据延迟 25.8 ns）。
+- **Step 3d 准备**：`model/gen_skyfull_vecs.py` 生成 4 组环境（白天、极光夜、黄昏、黎明）
+  共 8877 条 `sky_full` 参考向量到 `sim/skyfull_vecs.mem`/`sim/skyfull_meta.vh`，
+  完整天空 seed1/t=0 参考哈希 `13419BC3`。
+- **尚未完成（明确阻塞）**：
+  - Step 3d RTL 未接入：当前设计 LUT/ALU 94%、CLS 99%，而行星/星环+云+星+极光需要
+    额外大量顺序状态/算术；试验过微型代码引擎/分布式寄存器方案，但 SSRAM 同样占用 CLS，
+    在现有 land/water 状态机不减半的情况下放不下，需要先做大面积重构。
+  - 30 fps / 67.5 MHz 未达到：当前 4.57M 周期渲染中，74 拍的串行 norm 单元被
+    24000 条射线 + land/water 共约 5.3 万次归一发请求占用约 3.9M 周期；67.5 MHz 下
+    land/water 关键路径约 26.5 ns，也远大于 14.8 ns 周期。
+  - 逐帧相机/环境动画控制器未做（模型里 `proto.camera`/`scene_env` 用 Python double
+    三角函数和取整，逐位对齐需要额外 LUT/定点实现或等价参数的硬件生成）。

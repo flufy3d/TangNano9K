@@ -129,6 +129,7 @@ module tb_shell;
         .pix_we(pix_we), .pix_rgb(pix_rgb), .pix_ready(pix_ready),
         .swap_stb(swap_stb), .frame_no(frame_no), .frame_hash(frame_hash),
         .frame_tick(frame_tick), .seed_out(seed_out), .load_out(load_out),
+        .ext_frame_seed(32'd0),
         .O_psram_ck(O_psram_ck), .O_psram_ck_n(O_psram_ck_n), .IO_psram_rwds(IO_psram_rwds),
         .IO_psram_dq(IO_psram_dq), .O_psram_reset_n(O_psram_reset_n), .O_psram_cs_n(O_psram_cs_n)
     );

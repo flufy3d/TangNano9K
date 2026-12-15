@@ -31,17 +31,21 @@ module tb_ray;
         .ray_valid(ray_valid), .ray_ready(1'b1), .ray_dx(ray_dx), .ray_dy(ray_dy), .ray_dz(ray_dz), .ray_pix(ray_pix));
     localparam NR=24000;
     reg [47:0] exp [0:NR-1];
-    integer idx=0, errors=0, cyc=0;
+    reg seen [0:NR-1];
+    integer idx=0, errors=0, cyc=0, pixidx=0, k=0;
     always @(posedge clk) begin
         if (!rst) begin
             cyc = cyc + 1;
             if (ray_valid) begin
-                if (idx >= NR) begin $display("ERROR extra ray"); errors=errors+1; end
+                pixidx = ray_pix[14:8] * 200 + ray_pix[7:0];
+                if (idx >= NR || pixidx >= NR) begin $display("ERROR extra ray"); errors=errors+1; end
                 else begin
-                    if (ray_pix[14:8] !== (idx/200) || ray_pix[7:0] !== (idx%200) || ray_dx !== $signed(exp[idx][47:32]) ||
-                        ray_dy !== $signed(exp[idx][31:16]) || ray_dz !== $signed(exp[idx][15:0])) begin
+                    if (seen[pixidx]) begin $display("ERROR duplicate pix %0d", pixidx); errors=errors+1; end
+                    seen[pixidx] = 1'b1;
+                    if (ray_dx !== $signed(exp[pixidx][47:32]) ||
+                        ray_dy !== $signed(exp[pixidx][31:16]) || ray_dz !== $signed(exp[pixidx][15:0])) begin
                         if (errors<12) $display("ERROR ray %0d pix=%0d dirs %0d,%0d,%0d exp %0d,%0d,%0d", idx, ray_pix,
-                            ray_dx,ray_dy,ray_dz, $signed(exp[idx][47:32]),$signed(exp[idx][31:16]),$signed(exp[idx][15:0]));
+                            ray_dx,ray_dy,ray_dz, $signed(exp[pixidx][47:32]),$signed(exp[pixidx][31:16]),$signed(exp[pixidx][15:0]));
                         errors=errors+1;
                     end
                 end
@@ -51,9 +55,11 @@ module tb_ray;
     end
     initial begin
         $readmemh("sim/ray_exp.mem", exp);
+        for (k=0;k<NR;k=k+1) seen[k]=1'b0;
         repeat(4) @(posedge clk); rst<=0; repeat(2) @(posedge clk);
         start<=1; @(posedge clk); start<=0;
         wait(done===1'b1); @(posedge clk);
+        for (k=0;k<NR;k=k+1) if (!seen[k]) begin if(errors<12) $display("ERROR missing pix %0d",k); errors=errors+1; end
         $display("rays=%0d cycles=%0d cycles/ray=%0d errors=%0d", idx, cyc, cyc/24000, errors);
         if (errors==0 && idx==24000) $display("RAY TEST PASS"); else $display("RAY TEST FAIL");
         $finish;

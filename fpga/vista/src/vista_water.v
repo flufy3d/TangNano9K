@@ -113,9 +113,6 @@ module vista_water (
     reg [35:0] l2_acc = 0;
     reg [7:0] nz1 = 0, nz2 = 0;
     reg signed [8:0] ares = 0;
-    reg signed [35:0] raw_r = 0;
-    reg [1:0] cap_idx = 0;
-    reg cap_valid = 0;
     // result capture from sky
     reg ref_pending = 0, ref_done = 0;
     reg [7:0] rcol_r = 0, rcol_g = 0, rcol_b = 0;
@@ -142,7 +139,7 @@ module vista_water (
     assign hold_c = wh_c;
     assign aux_req_valid = (st == ST_AUXREQ);
 
-    assign ref_req_valid = (st == ST_REF_REQ) && !cap_valid;
+    assign ref_req_valid = (st == ST_REF_REQ);
     assign ref_dx = rx_r;
     assign ref_dy = ryc_r;
     assign ref_dz = rz_r;
@@ -197,7 +194,6 @@ module vista_water (
         end
     endfunction
     wire signed [15:0] cur_clip = clip15(cur_raw);
-    wire signed [15:0] raw_clip = clip15(raw_r);
     wire signed [15:0] ryc_w = (ry_r < 16'sd328) ? 16'sd328 : (ry_r > 16'sd32767) ? 16'sd32767 : ry_r;
 
     // fresnel wires
@@ -290,7 +286,7 @@ module vista_water (
             ddn<=0; rx_r<=0; ry_r<=0; rz_r<=0; ryc_r<=0;
             ndh<=0; pcur<=0; pacc<=0; p24r<=0; p12_8<=0; p90_8<=0;
             sunspec<=0; spec1<=0; spec_amt<=0; spec_part<=0; spec_sum_r<=0; fres8<=0; dot_acc<=0; l2_acc<=0;
-            nz1<=0; nz2<=0; ares<=0; raw_r<=0; cap_idx<=0; cap_valid<=0; ref_pending<=0; ref_done<=0;
+            nz1<=0; nz2<=0; ares<=0; ref_pending<=0; ref_done<=0;
             rcol_r<=0; rcol_g<=0; rcol_b<=0; wcol_r<=0; wcol_g<=0; wcol_b<=0; fog8<=0; ch<=0;
             mret<=0; nret<=0; nzret<=0; aret<=0; aux_addr<=0;
         end else begin
@@ -298,14 +294,6 @@ module vista_water (
             if (ref_valid && ref_pending) begin
                 rcol_r <= ref_rgb[23:16]; rcol_g <= ref_rgb[15:8]; rcol_b <= ref_rgb[7:0];
                 ref_pending <= 1'b0; ref_done <= 1'b1;
-            end
-            if (cap_valid) begin
-                case (cap_idx)
-                    2'd0: rx_r <= raw_clip;
-                    2'd1: ry_r <= raw_clip;
-                    default: rz_r <= raw_clip;
-                endcase
-                cap_valid <= 1'b0;
             end
             case (st)
                 ST_MREQ: if (m_req_ready) st <= ST_MWAIT;
@@ -378,24 +366,20 @@ module vista_water (
                     mret <= ST_RX_DONE; st <= ST_MREQ;
                 end
                 ST_RX_DONE: begin
-                    raw_r <= $signed({{20{wux[15]}}, wux}) - rprod_sh;
-                    cap_idx <= 2'd0; cap_valid <= 1'b1;
+                    rx_r <= cur_clip;
                     ma18 <= ddn; mb18 <= {{2{nry[15]}}, nry};
                     mret <= ST_RY_DONE; st <= ST_MREQ;
                 end
                 ST_RY_DONE: begin
-                    raw_r <= $signed({{20{wuy[15]}}, wuy}) - rprod_sh;
-                    cap_idx <= 2'd1; cap_valid <= 1'b1;
+                    ry_r <= cur_clip;
                     ma18 <= ddn; mb18 <= {{2{nrz[15]}}, nrz};
                     mret <= ST_RZ_DONE; st <= ST_MREQ;
                 end
                 ST_RZ_DONE: begin
-                    raw_r <= $signed({{20{wuz[15]}}, wuz}) - rprod_sh;
-                    cap_idx <= 2'd2; cap_valid <= 1'b1;
+                    rz_r <= cur_clip;
                     ryc_r <= ryc_w;
-                    st <= ST_RZ_WAIT;
+                    st <= ST_REF_REQ;
                 end
-                ST_RZ_WAIT: st <= ST_REF_REQ;
                 ST_REF_REQ: if (ref_req_ready) begin
                     ref_pending <= 1'b1; ref_done <= 1'b0;
                     st <= ST_FRES_T1;

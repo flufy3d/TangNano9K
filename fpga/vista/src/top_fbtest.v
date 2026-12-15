@@ -39,7 +39,7 @@ module top_fbtest (
         .frame_tick(frame_tick), .seed_out(seed_out), .load_out(load_out),
         .dw_valid(1'b0), .dw_addr(21'd0), .dw_data(32'd0), .dw_ready(), .dw_idle(),
         .hr_req(1'b0), .hr_row(12'd0), .hr_done(), .hr_rvalid(), .hr_x(), .hr_data(),
-        .ext_frame_ready(1'b0), .ext_frame_hash(32'd0), .ext_frame_no(16'd0), .back_buf(),
+        .ext_frame_ready(1'b0), .ext_frame_hash(32'd0), .ext_frame_no(16'd0), .ext_frame_seed(32'd0), .back_buf(),
         .O_psram_ck(O_psram_ck), .O_psram_ck_n(O_psram_ck_n), .IO_psram_rwds(IO_psram_rwds),
         .IO_psram_dq(IO_psram_dq), .O_psram_reset_n(O_psram_reset_n), .O_psram_cs_n(O_psram_cs_n)
     );

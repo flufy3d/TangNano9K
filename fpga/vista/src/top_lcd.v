@@ -24,7 +24,6 @@ module top_lcd (
 );
     // ------------------------------------------------------------ fixed look-dev constants (t=0, seed 1)
     localparam signed [17:0] CAM_X = -18'sd6912;
-    localparam signed [17:0] CAM_Y = 18'sd589;
     localparam signed [17:0] CAM_Z = 18'sd4608;
     localparam signed [15:0] FX = 16'sd27061, FY = 16'sd2854, FZ = -16'sd18257;
     localparam signed [15:0] RX = -16'sd18326, RY = 16'sd0, RZ = -16'sd27165;
@@ -56,8 +55,10 @@ module top_lcd (
     wire        ext_ready;
     wire [31:0] hash_val;
     reg  [15:0] gen_count = 0;
+    reg  [31:0] loaded_seed = 32'd1;
+    wire h_out_valid; wire signed [15:0] h_out_h; wire [0:0] h_out_tag;
 
-    vista_sys #(.EXT(1)) u_sys (
+    vista_sys #(.EXT(1), .BOOT_SEED(32'd1)) u_sys (
         .clk27(clk27), .btn_prev_n(btn_prev_n), .btn_next_n(btn_next_n), .led_n(led_n),
         .clk(clk), .rst(rst), .pclk(pclk), .rgb(rgb), .de(de), .hs(hs), .vs(vs), .dith(dith),
         .uart_tx(uart_tx), .uart_rx(uart_rx),
@@ -66,7 +67,7 @@ module top_lcd (
         .frame_tick(frame_tick), .seed_out(seed_out), .load_out(load_out),
         .dw_valid(dw_valid), .dw_addr(dw_addr), .dw_data(dw_data), .dw_ready(dw_ready), .dw_idle(dw_idle),
         .hr_req(hr_req), .hr_row(hr_row), .hr_done(hr_done), .hr_rvalid(hr_rvalid), .hr_x(hr_x), .hr_data(hr_data),
-        .ext_frame_ready(ext_ready), .ext_frame_hash(hash_val), .ext_frame_no(gen_count), .back_buf(back_buf),
+        .ext_frame_ready(ext_ready), .ext_frame_hash(hash_val), .ext_frame_no(gen_count), .ext_frame_seed(loaded_seed), .back_buf(back_buf),
         .O_psram_ck(O_psram_ck), .O_psram_ck_n(O_psram_ck_n), .IO_psram_rwds(IO_psram_rwds),
         .IO_psram_dq(IO_psram_dq), .O_psram_reset_n(O_psram_reset_n), .O_psram_cs_n(O_psram_cs_n)
     );
@@ -79,15 +80,10 @@ module top_lcd (
         .clk(clk), .rst(rst), .start(val_start), .seed(seed_out),
         .val_we(val_we), .val_waddr(val_waddr), .val_wdata(val_wdata), .done(val_done)
     );
-    reg val_ok = 0;
-    always @(posedge clk) begin
-        if (rst) val_ok <= 1'b0;
-        else if (val_done) val_ok <= 1'b1;
-    end
 
-    // ------------------------------------------------------------ frame control
-    localparam [2:0] FS_INIT=3'd0, FS_READY=3'd1, FS_CLEAR=3'd2, FS_RENDER=3'd3,
-                     FS_HASH=3'd4, FS_SWAP=3'd5;
+    // ------------------------------------------------------------ frame control / world controller
+    localparam [2:0] FS_INIT=3'd0, FS_LOAD=3'd1, FS_HEIGHT=3'd2, FS_CLEAR=3'd3,
+                     FS_RENDER=3'd4, FS_HASH=3'd5, FS_SWAP=3'd6;
     reg [2:0] fs = FS_INIT;
     reg frame_clear = 0, ray_start = 0, hash_start = 0;
     reg [14:0] pix_written = 0;
@@ -96,23 +92,45 @@ module top_lcd (
     wire [31:0] hash_out;
     wire hash_done;
     assign hash_val = hash_out;
+    reg val_loaded = 0;
+    reg ctrl_h_req = 0, ctrl_h_sent = 0;
+    reg signed [17:0] cam_y = 18'sd589;
+    wire signed [17:0] ctrl_h_ext = {{2{h_out_h[15]}}, h_out_h};
+    wire signed [17:0] ctrl_h_lift = ctrl_h_ext + 18'sd768;
+    wire signed [17:0] ctrl_cam_y = (ctrl_h_lift > 18'sd589) ? ctrl_h_lift : 18'sd589;
 
     always @(posedge clk) begin
         if (rst) begin
             fs <= FS_INIT; frame_clear <= 0; ray_start <= 0; hash_start <= 0;
-            pix_written <= 0; gen_count <= 0; val_start <= 0;
+            pix_written <= 0; gen_count <= 0; val_start <= 0; val_loaded <= 0;
+            ctrl_h_req <= 0; ctrl_h_sent <= 0; cam_y <= 18'sd589; loaded_seed <= 32'd1;
         end else begin
             ray_start <= 1'b0; hash_start <= 1'b0; frame_clear <= 1'b0;
             case (fs)
-                FS_INIT: if (!rst) begin
-                    val_start <= 1'b1;
-                    fs <= FS_READY;
+                FS_INIT: begin
+                    val_start <= 1'b1; val_loaded <= 1'b0;
+                    fs <= FS_LOAD;
                 end
-                FS_READY: begin
+                FS_LOAD: begin
                     val_start <= 1'b0;
-                    if (sst_ready && val_ok) begin
-                        frame_clear <= 1'b1;
-                        fs <= FS_CLEAR;
+                    ctrl_h_req <= 1'b0;
+                    if (val_done) val_loaded <= 1'b1;
+                    if (val_loaded && sst_ready) begin
+                        ctrl_h_sent <= 1'b0;
+                        fs <= FS_HEIGHT;
+                    end
+                end
+                FS_HEIGHT: begin
+                    if (!ctrl_h_sent) begin
+                        ctrl_h_req <= 1'b1; ctrl_h_sent <= 1'b1;
+                    end else begin
+                        ctrl_h_req <= 1'b0;
+                        if (h_out_valid && !h_out_tag[0]) begin
+                            cam_y <= ctrl_cam_y;
+                            loaded_seed <= seed_out;
+                            frame_clear <= 1'b1;
+                            fs <= FS_CLEAR;
+                        end
                     end
                 end
                 FS_CLEAR: begin
@@ -130,8 +148,13 @@ module top_lcd (
                 FS_HASH: if (hash_done) fs <= FS_SWAP;
                 FS_SWAP: if (swap_stb) begin
                     gen_count <= gen_count + 16'd1;
-                    frame_clear <= 1'b1;
-                    fs <= FS_CLEAR;
+                    if (seed_out != loaded_seed) begin
+                        val_start <= 1'b1; val_loaded <= 1'b0;
+                        fs <= FS_LOAD;
+                    end else begin
+                        frame_clear <= 1'b1;
+                        fs <= FS_CLEAR;
+                    end
                 end
                 default: fs <= FS_INIT;
             endcase
@@ -144,17 +167,19 @@ module top_lcd (
     // ------------------------------------------------------------ height unit + shared SST load bus
     wire march_h_req_valid; wire signed [19:0] march_h_req_x, march_h_req_z;
     wire land_h_req_valid, land_h_req_ready; wire signed [19:0] land_h_req_x, land_h_req_z;
-    wire h_out_valid; wire signed [15:0] h_out_h; wire [0:0] h_out_tag;
     wire h_sst_we; wire [8:0] h_sst_wa, h_sst_wd;
     wire [5:0] nz_aux_addr; wire [15:0] aux_pair;
-    wire march_h_rsp_valid;
-    assign march_h_rsp_valid = h_out_valid && !h_out_tag[0];
-    assign land_h_req_ready = !march_h_req_valid;
-    wire h_in_valid = march_h_req_valid | land_h_req_valid;
-    wire signed [19:0] h_in_x = march_h_req_valid ? march_h_req_x : land_h_req_x;
-    wire signed [19:0] h_in_z = march_h_req_valid ? march_h_req_z : land_h_req_z;
-    wire h_in_tag = march_h_req_valid ? 1'b0 : 1'b1;
-    wire land_h_rsp_valid = h_out_valid && h_out_tag[0];
+    wire ctrl_h_mode = (fs == FS_HEIGHT);
+    wire h_sel_ctrl = ctrl_h_mode && ctrl_h_req;
+    wire h_sel_march = !ctrl_h_mode && march_h_req_valid;
+    wire h_sel_land = !ctrl_h_mode && !march_h_req_valid && land_h_req_valid;
+    wire march_h_rsp_valid = !ctrl_h_mode && h_out_valid && !h_out_tag[0];
+    assign land_h_req_ready = !ctrl_h_mode && !march_h_req_valid;
+    wire h_in_valid = h_sel_ctrl | h_sel_march | h_sel_land;
+    wire signed [19:0] h_in_x = h_sel_ctrl ? -20'sd6912 : (h_sel_march ? march_h_req_x : land_h_req_x);
+    wire signed [19:0] h_in_z = h_sel_ctrl ? 20'sd4608 : (h_sel_march ? march_h_req_z : land_h_req_z);
+    wire h_in_tag = (h_sel_ctrl || h_sel_march) ? 1'b0 : 1'b1;
+    wire land_h_rsp_valid = !ctrl_h_mode && h_out_valid && h_out_tag[0];
     vista_height #(.TW(1)) u_h (
         .clk(clk), .rst(rst),
         .in_valid(h_in_valid), .in_x(h_in_x), .in_z(h_in_z), .in_tag(h_in_tag),
@@ -293,7 +318,7 @@ module top_lcd (
         .clk(clk), .rst(march_rst),
         .h_req_valid(march_h_req_valid), .h_req_x(march_h_req_x), .h_req_z(march_h_req_z),
         .h_rsp_valid(march_h_rsp_valid), .h_rsp_h(h_out_h),
-        .cam_x(CAM_X), .cam_y(CAM_Y), .cam_z(CAM_Z),
+        .cam_x(CAM_X), .cam_y(cam_y), .cam_z(CAM_Z),
         .ray_valid(rg_ray_valid), .ray_ready(rg_ray_ready),
         .ray_dx(rg_dx), .ray_dy(rg_dy), .ray_dz(rg_dz), .ray_pix(rg_pix),
         .res_valid(res_valid), .res_ready(res_ready),

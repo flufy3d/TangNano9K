@@ -10,7 +10,8 @@
 // The LCD and HDMI top levels differ only in what feeds the pixel stream (pix_we/pix_rgb):
 // top_fbtest drives a test pattern, top_lcd will drive the procedural renderer.
 module vista_sys #(
-    parameter integer EXT = 0          // 1: external renderer frame ready/hash + direct writes
+    parameter integer EXT = 0,         // 1: external renderer frame ready/hash + direct writes
+    parameter [31:0] BOOT_SEED = 32'd0
 ) (
     input  wire        clk27,
     input  wire        btn_prev_n,    // S1
@@ -54,6 +55,7 @@ module vista_sys #(
     input  wire        ext_frame_ready,
     input  wire [31:0] ext_frame_hash,
     input  wire [15:0] ext_frame_no,
+    input  wire [31:0] ext_frame_seed,
     output wire        back_buf,
     // in-package PSRAM: the tools connect these six ports by name
     output wire [1:0]  O_psram_ck,
@@ -280,7 +282,7 @@ module vista_sys #(
     end
     wire [31:0] seed;
     wire        load;
-    seed_keys #(.BOOT_SEED(32'd0)) u_keys (
+    seed_keys #(.BOOT_SEED(BOOT_SEED)) u_keys (
         .clk(clk), .rst(rst), .frame_tick(frame_tick),
         .btn_prev_n(btn_prev_n), .btn_next_n(btn_next_n),
         .x_prev(rx_stb && rx_byte == 8'h2D),       // '-'
@@ -290,6 +292,7 @@ module vista_sys #(
         .x_rand(rx_stb && rx_byte == 8'h3F),       // '?'
         .seed(seed), .load(load)
     );
+    wire [31:0] frame_seed_eff = EXT ? ext_frame_seed : seed;
     assign seed_out = seed;
     assign load_out = load;
     assign led_n = ~seed[5:0];
@@ -337,7 +340,7 @@ module vista_sys #(
     end
     always @(posedge clk) begin
         if (swap_stb_r && !sending && bits == 0) begin
-            l_seed <= seed; l_gen <= frame_no_eff; l_hash <= frame_hash_eff;
+            l_seed <= frame_seed_eff; l_gen <= frame_no_eff; l_hash <= frame_hash_eff;
             sending <= 1'b1; ci <= 0;
         end
         if (bits != 0) begin
