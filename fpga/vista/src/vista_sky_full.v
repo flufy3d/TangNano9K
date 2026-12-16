@@ -68,6 +68,9 @@ module vista_sky_full (
     // planet
     wire planet_busy, planet_in_ready, planet_ov;
     wire [23:0] planet_rgb;
+    wire planet_mv; wire signed [17:0] planet_ma, planet_mb;
+    wire planet_ds; wire signed [35:0] planet_da; wire signed [26:0] planet_db;
+    wire planet_aux_valid; wire [9:0] planet_aux_addr;
     wire pl_nz_valid; wire [1:0] pl_nz_tag; wire signed [19:0] pl_nz_x, pl_nz_z;
     wire [2:0] pl_nz_k; wire [5:0] pl_nz_ox, pl_nz_oz;
     // clouds
@@ -95,20 +98,25 @@ module vista_sky_full (
 
     // multiplier mux
     wire lm_valid = use_stars ? stars_mv :
+                    use_planet ? planet_mv :
                     use_clouds ? clouds_mv :
                     use_aur ? aur_mv : 1'b0;
     wire signed [17:0] lm_a = use_stars ? stars_ma :
+                              use_planet ? planet_ma :
                               use_clouds ? clouds_ma : aur_ma;
     wire signed [17:0] lm_b = use_stars ? stars_mb :
+                              use_planet ? planet_mb :
                               use_clouds ? clouds_mb : aur_mb;
     assign m_req_valid = layer_busy ? lm_valid : base_m_valid;
     assign m_req_a = layer_busy ? lm_a : base_m_a;
     assign m_req_b = layer_busy ? lm_b : base_m_b;
 
     // aux mux
-    wire laux_valid = use_clouds ? clouds_aux_valid :
+    wire laux_valid = use_planet ? planet_aux_valid :
+                      use_clouds ? clouds_aux_valid :
                       use_aur ? aur_aux_valid : 1'b0;
-    wire [9:0] laux_addr = use_clouds ? clouds_aux_addr : aur_aux_addr;
+    wire [9:0] laux_addr = use_planet ? planet_aux_addr :
+                           use_clouds ? clouds_aux_addr : aur_aux_addr;
     assign aux_req_valid = layer_busy ? laux_valid : base_aux_valid;
     assign aux_addr = layer_busy ? laux_addr : base_aux_addr;
 
@@ -125,11 +133,14 @@ module vista_sky_full (
 
     // divider mux (instantiate shared divider)
     wire ldiv_start = use_stars ? stars_ds :
+                      use_planet ? planet_ds :
                       use_clouds ? clouds_ds :
                       use_aur ? aur_ds : 1'b0;
     wire signed [35:0] ldiv_a = use_stars ? stars_da :
+                                use_planet ? planet_da :
                                 use_clouds ? clouds_da : aur_da;
     wire signed [26:0] ldiv_b = use_stars ? stars_db :
+                                use_planet ? planet_db :
                                 use_clouds ? clouds_db : aur_db;
     wire ldiv_go = layer_busy ? ldiv_start : 1'b0;
     wire signed [35:0] ldiv_ain = layer_busy ? ldiv_a : 36'sd0;
@@ -186,6 +197,11 @@ module vista_sky_full (
         .in_rgb(stars_rgb), .ux(task_ux), .uy(task_uy), .uz(task_uz),
         .env_sun_r(env_sun_r), .env_sun_g(env_sun_g), .env_sun_b(env_sun_b),
         .env_day(env_day), .env_night(env_night),
+        .m_req_valid(planet_mv), .m_req_ready(m_req_ready), .m_req_a(planet_ma), .m_req_b(planet_mb),
+        .m_resp_valid(m_resp_valid), .m_resp_p(m_resp_p),
+        .div_start(planet_ds), .div_a(planet_da), .div_b(planet_db), .div_done(ldiv_done), .div_q(ldiv_q),
+        .aux_req_valid(planet_aux_valid), .aux_req_ready(aux_req_ready), .aux_addr(planet_aux_addr),
+        .aux_resp_valid(aux_resp_valid), .aux_resp_port(aux_resp_port), .aux_resp_data(aux_resp_data),
         .nz_req_valid(pl_nz_valid), .nz_req_ready(nz_req_ready), .nz_req_tag(pl_nz_tag),
         .nz_x(pl_nz_x), .nz_z(pl_nz_z), .nz_k(pl_nz_k), .nz_ox(pl_nz_ox), .nz_oz(pl_nz_oz),
         .nz_resp_valid(nz_resp_valid), .nz_resp_tag(nz_resp_tag), .nz_resp_n(nz_resp_n),
