@@ -3,16 +3,16 @@
 [English](README.md) · [FPGA 实验目录](../README.md)
 
 目标是只用算法，在 Tang Nano 9K 的 5 寸 800×480 RGB 屏上实时渲染一个宏大的 3D 世界：
-一个 32 位 Seed 决定地形、天空、光照、相机航线，没有贴图、模型或外部素材。当前按计划分步
-推进，**Step 1（位精确参考模型与画廊）、Step 2（LCD 帧缓冲外壳，已上板确认）、
-Step 3a（参考 ROM 表 + 位精确 5 路噪声高度单元）、Step 3b（位精确多上下文主步进）、
-Step 3c（射线生成 + 着色/简单天空 + top_lcd，已上板确认）、种子/相机净空控制器，以及
-radix-4 归一化/land/water 速度与面积优化已完成。Step 3d（行星/星环、云、星、极光）已有
-定宽 RTL（`src/vista_sky_*.v`），`sim/tb_skyfull.v` 全部 8877 条完整天空向量逐位通过；
-完整天空链已接入全帧仿真顶层 `sim/top_lcd_full.v`，连续两帧复现完整天空帧哈希
-**`13419BC3`**。可布线上板版本 `top_lcd.v` 仍保留 3c 简单天空（`EBE1F02E`）：全天空链
-当前综合逻辑 13,221（器件上限 8,640），需要进一步做资源共享引擎重构后才能放入；
-30 fps / 67.5 MHz 仍未达到。**
+一个 32 位 Seed 决定地形、天空、光照、相机航线，没有贴图、模型或外部素材。
+
+**当前状态（已上板验证）**：可布线的 `top_lcd.v` 现在是**全天空 + 相机飞行动画 + 种子切换**
+的完整渲染器。着色层（陆地 / 水面 / 天空基色 / 云 / 星空 / 行星星环 / 极光）和每帧相机、
+环境参数全部是一个微码处理器 **VSP**（`src/vsp_core.v`，8 线程桶形流水）上的微程序，
+软阴影步进在专用单元 `vsp_shadow.v` 里与着色并行。板上串口逐帧哈希与位精确模型一致：
+种子 1 帧 0 = **`13419BC3`**（全天空参考帧）；7 分钟、1 万帧的板上日志（整圈动画 + 切换
+5 个种子）全部一致。54 MHz 下参考场景（白天）**锁定 30 fps**（每个动画步都渲染一次），
+整圈 6 分钟动画平均 23.4 fps，最重的极光夜段 16.7 fps；**67.5 MHz 仍未达到**（STA 通过的 67.5 MHz 构建上板不可靠），
+所以重场景还到不了 30 fps。架构、指令集、验证与构建流程见 [`docs/vsp.md`](docs/vsp.md)。
 
 ![参考画廊](docs/gallery.png)
 
@@ -90,11 +90,19 @@ cd model
 python gallery.py sheet ../docs/gallery.png
 python gallery.py one 5 0 ../shot.png 4
 
-# 外壳 bitstream（Gowin 路径默认 D:/fpga-tool/...，可用 GOWIN 环境变量覆盖）
-gw_sh build.tcl fbtest        # -> impl/pnr/vista_fbtest.fs
-bash program.sh fbtest        # 下载 SRAM；板子就绪时用
+# 渲染器 bitstream（Gowin 路径默认 D:/fpga-tool/...，可用 GOWIN 环境变量覆盖）
+python model/gen_vsp.py roms      # 查找表 ROM 原语
+python model/gen_vsp.py image     # 微码 + 常量镜像 src/vsp_rom.mem / vsp_rf.mem
+gw_sh build.tcl lcd               # -> impl/pnr/vista_lcd.fs
+bash program.sh lcd               # 下载 SRAM（掉电丢失）
 
-# 测试图串口期望值
+# 串口 COM4 115200：每次换帧一行 "seed frame hash"
+#   按键 S1/S2 或串口 - / + 换种子，Z 回种子 0，? 随机种子
+python model/check_frames.py uart.log     # 用模型核对日志里的每一帧
+python model/test_mc.py                   # 微码 ↔ 模型 整帧回归
+
+# 外壳测试图
+gw_sh build.tcl fbtest && bash program.sh fbtest
 python sim/fbtest_hash.py 0 4
 ```
 
@@ -104,12 +112,16 @@ python sim/fbtest_hash.py 0 4
 fpga/vista/
   README.md / README.zh-CN.md
   build.tcl / program.sh
-  constraints/   lcd.cst, lcd.sdc
-  src/           top_fbtest, vista_sys, fb_writer, fb_display, fbtest_gen,
-                 row_xfer, psram, seed_keys（后三个来自 PCAE）
-  model/         vista.py（位精确）, gallery.py, proto.py（浮点原型）
-  sim/           fbtest_hash.py
-  docs/          gallery.png, frames/, budget.md, shell.md, step3-plan.md
+  constraints/   lcd.cst, lcd.sdc（54 MHz）, lcd_675.sdc, fbtest.sdc
+  src/           top_lcd（渲染器顶层）, vsp_core / vsp_nd / vsp_noise / vsp_shadow / vsp_roms（处理器与单元）,
+                 vista_height / vista_noise_lane / vista_tables / vista_march（高度与主步进）,
+                 vista_sys / fb_display / fb_writer / vista_hash（外壳）, row_xfer / psram /
+                 seed_keys（来自 PCAE）；vsp_rom.mem / vsp_rf.mem（微码镜像）
+  model/         vista.py（位精确模型）, vista_fixed.py（定点相机/环境控制器）,
+                 vsp.py（指令集/汇编器/仿真器）, vsp_prog.py + mc_*.py（微程序）,
+                 gen_vsp.py, test_mc.py, check_frames.py, gallery.py, proto.py
+  sim/           tb_top（全系统）, tb_vsp_core / tb_vsp_nd / tb_vsp_noise, tb_height, tb_march …
+  docs/          vsp.md, step3-plan.md, shell.md, budget.md, gallery.png, frames/
 ```
 
 ### Step 3c 渲染器 + 种子/相机控制器
@@ -151,9 +163,43 @@ fpga/vista/
   （当前 33.75 MHz 下 3.07M 周期渲染 + 垂直空白等待，需压到约 2M 周期并把 27.3 ns
   关键路径收敛到 14.8 ns）；逐帧 `proto.camera`/`scene_env` 相机与环境动画控制器。
 
-## 下一步
+### Step 3e 微码处理器 VSP：全天空 + 相机动画 + 种子切换上板（2026-12-16）
 
-`docs/step3-plan.md` 记录了 3a/3b/3c 与 Step 3d 全帧仿真的完成细节和后续方案。下一步
-需要把全天空链压成面积受限的共享引擎（可用微码/共享数据通路）以便真正放进可布线
-`top_lcd`，然后继续压缩周期到约 2M（含垂直空白等待）并把 27.3 ns 关键路径收敛到
-67.5 MHz 的 14.8 ns，同时实现逐帧相机/环境动画参数控制器。
+- **架构**：逐层状态机全部换成微码处理器（详见 `docs/vsp.md`）。8 线程桶形流水，每拍 1 条
+  指令；512×36 寄存器堆（每线程 32 个私有寄存器 + 256 字常量/全局）；微码 1376 字；
+  3×12 位向量 lane；单元（噪声、高度、归一化/开方/除法、软阴影）用请求/重试指令访问。
+- **相机/环境动画**：`model/vista_fixed.py` 把 `proto.camera` / `scene_env` 改写成全整数
+  控制器（相机周期 1200 步、昼夜 2700 步、整圈 10800 步，30 步/秒），由线程 0 的 setup
+  微程序每帧执行（约 640 条指令）。动画时钟按真实时间走，与渲染帧率无关；渲染快于
+  30 fps 时锁定 30 fps。
+- **种子切换**：按键 / 串口换种子 → 重装 VAL 表 → 动画从第 0 步重新开始（串口 `R` 让当前
+  种子重来）；种子 1 第 0 步就是全天空参考帧 `13419BC3`。
+- **提速**（同一天内的四步，全部逐帧哈希验证）：
+  1. 三缓冲 + 哈希回读与下一帧渲染重叠：不再等垂直消隐，16 → 22 fps；
+  2. 软阴影单元 `vsp_shadow.v`：阴影步进不再占指令，参考帧 198 万 → 154 万条指令，
+     黄昏帧 369 万 → 241 万；
+  3. 射线按三条带逐像素交错出：天空/陆地/水面像素混在一起，单元负载均匀；
+  4. ND 单元两条射线同时流水、开方每拍 2 位；云的投影除法藏到天空基色后面。
+- **验证**：微码整帧回归 11 帧 0 不一致；单元测试台（处理器 + 真实阴影单元 8000 像素、
+  ND 5.1 万射线、噪声 4.8 万请求、height、march）全部 PASS；全系统 RTL 仿真
+  `13419BC3` / `EF302835` / `12A2D8D6` / 黄昏 `33804255` / 夜 `6303D5F6` 及换种子
+  `F1D2F8BA` 与模型一致；**上板 54 MHz：7 分钟日志 10073 行（种子 1 跑完整圈 10800 步动画，随后切到种子 2、3、
+  随机种子 `A34840C9`、`R` 重来、种子 0）逐帧哈希全部等于模型，0 不一致**；整圈平均
+  23.4 fps，白天段锁定 30 fps，最重的夜段 16.7 fps（日志 `sim_build/board_soak_54m_v3.log`）。
+- **综合/PnR（54 MHz 约束）**：逻辑 7047/8640（82%）、寄存器 5402/6771（80%）、
+  CLS 4095/4320（95%）、BSRAM 26/26、DSP 8.5/10（16 MULT9X9 + 9 MULT18X18），0 建立/0 保持违例，
+  Fmax 62.6 MHz。
+- **速度（仿真时钟数，54 MHz 下帧率）**：参考帧渲染 177 万时钟（151 万条指令 + 19 万重试槽 + 8 万
+  空转槽）→ 30 fps；黄昏帧 258 万 → 20.9 fps；
+  极光夜帧 298 万 → 18.1 fps。夜里的开销主要是星空（3 层）和极光的指令数。
+
+## 未完成 / 下一步
+
+1. **67.5 MHz 未达到，重场景到不了 30 fps**。67.5 MHz 约束能通过 STA（一次 +0.07 ns），
+   但上板出错（黑屏、卡住或哈希不符），需要比 STA 更多的真实余量；现在的设计逻辑 85%、
+   54 MHz 约束下 Fmax 约 61 MHz。白天参考场景 30 fps，陆地占满画面的种子约 24–27 fps，
+   黄昏/夜约 18–21 fps。
+2. 还能做的：夜空（星空哈希查表、极光）指令数，GETPIX 交接（每像素约 3 个空转槽），
+   除法单元延迟（并行三倍数比较的 radix-4 除法器可再快 3%，但要多 350 逻辑并吃掉时序余量）。
+3. 种子目前只改变噪声表 `VAL[64]`（地形/云/星空/极光随之改变）；相机航线、行星、配色
+   参数对所有种子相同。

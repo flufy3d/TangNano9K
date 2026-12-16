@@ -5,16 +5,19 @@
 // generated at boot by vista_sst_loader (bit-serial arithmetic, no ROM).  VAL pairs are
 // loaded through val_we/val_waddr/val_wdata.
 //
-// Pipeline (one input per clock; output valid appears in cycle C10 after the E0 sample):
+// Pipeline (one input per clock; output valid appears in cycle C11 after the E0 sample,
+// i.e. LAT = 11 below.  vista_march.v aligns its context ring to this latency through
+// its H_LAT constant, which must be kept equal to LAT):
 //   E0: stage-0 x/z
-//   E1..E4: lanes (coordinates, three table reads, 3 interpolations each)
-//   E5: n1/n2 and ridge distances m = 255-|2n-255|
-//   E6: base partial products n1*169, n2*87; ridge squares
-//   E7: base = (p1+p2)>>8; rr = (r1*128 + r2*79 + r3*49)>>8
-//   E8: base term ((base-120)*17)>>1; mask = sstep(base,107,163) via 57-entry case;
+//   E1..E5: lanes (coordinates, three table reads, pair differences, 3 interpolations
+//       each)
+//   E6: n1/n2 and ridge distances m = 255-|2n-255|
+//   E7: base partial products n1*169, n2*87; ridge squares
+//   E8: base = (p1+p2)>>8; rr = (r1*128 + r2*79 + r3*49)>>8
+//   E9: base term ((base-120)*17)>>1; mask = sstep(base,107,163) via 57-entry case;
 //       delay rr
-//   E9: product mask*rr (8x8 multiplier + bit-8 term)
-//   E10: h = base_term + ((prod>>8)*35) - 205 -> out_h
+//   E10: product (mask*rr)>>8 (one MULT9X9 between fabric registers)
+//   E11: h = base_term + ((prod>>8)*35) - 205 -> out_h
 module vista_height #(
     parameter integer TW = 12
 ) (
@@ -27,6 +30,9 @@ module vista_height #(
     output wire               out_valid,
     output reg  signed [15:0] out_h = 0,
     output wire [TW-1:0]      out_tag,
+    // the same valid / tag one clock before out_valid (lets a client register the strobe)
+    output wire               pre_valid,
+    output wire [TW-1:0]      pre_tag,
     // VAL pair table load (64 entries, entry a = {VAL[a+1], VAL[a]})
     input  wire               val_we,
     input  wire [5:0]         val_waddr,
@@ -41,6 +47,7 @@ module vista_height #(
     output wire [15:0]        aux_pair
 );
     localparam integer SW = 5;   // 5 lanes
+    localparam integer LAT = 11; // out_valid/out_h/out_tag appear in cycle C<LAT> (edge E<LAT>)
 
     // ------------------------------------------------------------ SST table init loader
     wire       sst_we;
@@ -56,19 +63,19 @@ module vista_height #(
 
     // ------------------------------------------------------------ stage 0 input registers
     reg signed [19:0] x0 = 0, z0 = 0;
-    reg [10:0] vp = 0;
-    reg [TW-1:0] tag_p [0:10];
+    reg [LAT:0] vp = 0;
+    reg [TW-1:0] tag_p [0:LAT];
     integer ti;
     always @(posedge clk) begin
         if (rst) begin
             x0 <= 0; z0 <= 0; vp <= 0;
-            for (ti = 0; ti <= 10; ti = ti + 1) tag_p[ti] <= 0;
+            for (ti = 0; ti <= LAT; ti = ti + 1) tag_p[ti] <= 0;
         end else begin
             x0 <= in_x;
             z0 <= in_z;
             vp[0] <= in_valid;
             tag_p[0] <= in_tag;
-            for (ti = 1; ti <= 10; ti = ti + 1) begin
+            for (ti = 1; ti <= LAT; ti = ti + 1) begin
                 vp[ti] <= vp[ti-1];
                 tag_p[ti] <= tag_p[ti-1];
             end
@@ -237,13 +244,14 @@ module vista_height #(
         end
     endfunction
 
-    // ---- E5 registers: inputs to the base and ridge chains
-    reg [7:0] n1_5 = 0, n2_5 = 0;
-    reg [7:0] m5_1 = 0, m5_2 = 0, m5_3 = 0;
+    // ---- E6 registers: inputs to the base and ridge chains
+    reg [7:0] n1_6 = 0, n2_6 = 0;
+    reg [7:0] m6_1 = 0, m6_2 = 0, m6_3 = 0;
+    reg [6:0] hl6_1 = 0, hl6_2 = 0, hl6_3 = 0;
 
-    // ---- C5 combinational: base partials and ridge squares (all 9x9 MULT9X9)
-    wire [15:0] n1e = {8'b0, n1_5};
-    wire [15:0] n2e = {8'b0, n2_5};
+    // ---- C6 combinational: base partials and ridge squares (shift-add logic, no DSP)
+    wire [15:0] n1e = {8'b0, n1_6};
+    wire [15:0] n2e = {8'b0, n2_6};
     wire [15:0] pb1_a = (n1e << 7) + (n1e << 5);
     wire [15:0] pb1_b = (n1e << 3) + n1e;
     wire [15:0] pb2_a = (n2e << 6) + (n2e << 4);
@@ -289,7 +297,7 @@ module vista_height #(
         reg [9:0] a3, d0, d1, d2, d3;
         reg [15:0] a_lo, s01, s23, s0123;
         begin
-            // a is 0..256 (mask8); low 8 bits and bit8 handled as separate term
+            // a is 0..256 (mask9); low 8 bits and bit8 handled as separate term
             a3 = {2'b0, a[7:0]} + {1'b0, a[7:0], 1'b0};
             d0 = digit_mul(b[1:0], a[7:0], a3);
             d1 = digit_mul(b[3:2], a[7:0], a3);
@@ -331,40 +339,48 @@ module vista_height #(
     // ridge_m() always produces an even value m=2a, and only (m*m)>>8 is
     // needed: (m*m)>>8 == (a*a)>>6.  Split a = 16H + L (H 3-bit, L 4-bit):
     // 4H^2 + ((32HL + L^2) >> 6).
-    function [7:0] sq_even_hi;
+    // The square is split over two stages: sq_hl() runs in E6 right behind ridge_m(), the
+    // two additions of sq_hi() in E7.
+    function [6:0] sq_hl;          // H * L (3-bit x 4-bit)
         input [7:0] m;
-        reg [6:0] a;
         reg [2:0] h;
         reg [3:0] l;
-        reg [6:0] hl, hl_t;
-        reg [11:0] t;
         begin
-            a = m[7:1];
-            h = a[6:4];
-            l = a[3:0];
-            hl = ({3'b0, l} & {7{h[0]}}) +
-                 ({2'b0, l, 1'b0} & {7{h[1]}}) +
-                 ({1'b0, l, 2'b0} & {7{h[2]}});
-            t = {hl, 5'b0} + {4'b0, sq4(l)};
-            hl_t = t[11:5];
-            sq_even_hi = {sq3(h), 2'b00} + {2'b0, t[11:6]};
+            h = m[7:5];
+            l = m[4:1];
+            sq_hl = ({3'b0, l} & {7{h[0]}}) +
+                    ({2'b0, l, 1'b0} & {7{h[1]}}) +
+                    ({1'b0, l, 2'b0} & {7{h[2]}});
         end
     endfunction
-    wire [7:0] sqh1 = sq_even_hi(m5_1);
-    wire [7:0] sqh2 = sq_even_hi(m5_2);
-    wire [7:0] sqh3 = sq_even_hi(m5_3);
+    function [7:0] sq_hi;          // 4H^2 + ((32HL + L^2) >> 6)
+        input [6:0] hl;
+        input [2:0] h;
+        input [3:0] l;
+        reg [11:0] t;
+        begin
+            t = {hl, 5'b0} + {4'b0, sq4(l)};
+            sq_hi = {sq3(h), 2'b00} + {2'b0, t[11:6]};
+        end
+    endfunction
+    wire [7:0] rm1 = ridge_m(nr1);
+    wire [7:0] rm2 = ridge_m(nr2);
+    wire [7:0] rm3 = ridge_m(nr3);
+    wire [7:0] sqh1 = sq_hi(hl6_1, m6_1[7:5], m6_1[4:1]);
+    wire [7:0] sqh2 = sq_hi(hl6_2, m6_2[7:5], m6_2[4:1]);
+    wire [7:0] sqh3 = sq_hi(hl6_3, m6_3[7:5], m6_3[4:1]);
 
-    // ---- E6 registers
-    reg [15:0] pb1_6 = 0, pb2_6 = 0;
-    reg [7:0] r1_6 = 0, r2_6 = 0, r3_6 = 0;
+    // ---- E7 registers
+    reg [15:0] pb1_7 = 0, pb2_7 = 0;
+    reg [7:0] r1_7 = 0, r2_7 = 0, r3_7 = 0;
 
-    // ---- C6 combinational: base and weighted ridge mix
-    wire [16:0] base_sum = {1'b0, pb1_6} + {1'b0, pb2_6};
+    // ---- C7 combinational: base and weighted ridge mix
+    wire [16:0] base_sum = {1'b0, pb1_7} + {1'b0, pb2_7};
     wire [7:0]  base_c = base_sum[15:8];
 
-    wire [15:0] r1e = {8'b0, r1_6};
-    wire [15:0] r2e = {8'b0, r2_6};
-    wire [15:0] r3e = {8'b0, r3_6};
+    wire [15:0] r1e = {8'b0, r1_7};
+    wire [15:0] r2e = {8'b0, r2_7};
+    wire [15:0] r3e = {8'b0, r3_7};
     wire [15:0] pr1 = r1e << 7;                                   // *128
     wire [15:0] pr2 = ((r2e << 6) + (r2e << 4)) - r2e;            // *79
     wire [15:0] pr3 = ((r3e << 5) + (r3e << 4)) + r3e;            // *49
@@ -372,76 +388,84 @@ module vista_height #(
     wire [16:0] rr_sum = rr_sum_ab + {1'b0, pr3};
     wire [7:0]  rr_c = rr_sum[15:8];
 
-    // ---- E7 registers
-    reg [7:0] base7 = 0, rr7 = 0;
+    // ---- E8 registers
+    reg [7:0] base8 = 0, rr8 = 0;
 
-    // ---- C7: base term and sstep mask; delay rr
-    wire signed [8:0] bm = $signed({1'b0, base7}) - 9'sd120;
+    // ---- C8: base term and sstep mask; delay rr
+    wire signed [8:0] bm = $signed({1'b0, base8}) - 9'sd120;
     wire signed [12:0] bm_e = {{4{bm[8]}}, bm};
     wire signed [12:0] bm17 = (bm_e <<< 4) + bm_e;
     wire signed [12:0] bt_c = bm17 >>> 1;
 
-    wire [5:0] d_c = (base7 <= 8'd107) ? 6'd0 :
-                     (base7 >= 8'd163) ? 6'd56 : (base7 - 8'd107);
+    wire [5:0] d_c = (base8 <= 8'd107) ? 6'd0 :
+                     (base8 >= 8'd163) ? 6'd56 : (base8 - 8'd107);
     wire [8:0] mask_c = sstep_mask(d_c);
 
-    // ---- E8 registers
-    reg signed [12:0] bt8 = 0;
-    reg [8:0] mask8 = 0;
-    reg [7:0] rr8 = 0;
-
-    // ---- C8: mask*rr (split bit 8; 8x8 low product in logic)
-    wire [15:0] prod_lo = mask8 * rr8;
-    wire [16:0] prod_c = {1'b0, prod_lo};
-
     // ---- E9 registers
-    reg [16:0] prod9 = 0;
+    // mask9/rr9 are the operands of the mask*rr MULT9X9 and prod10 takes its product.
+    // syn_preserve keeps all three in fabric; otherwise they are packed into the DSP's
+    // A/B/output registers, which puts a DSP route on both the C8 mask logic and the
+    // C10 final fold.
     reg signed [12:0] bt9 = 0;
+    reg [8:0] mask9 = 0 /* synthesis syn_preserve = 1 */;
+    reg [7:0] rr9 = 0 /* synthesis syn_preserve = 1 */;
 
-    // ---- C9: final fold
-    wire [8:0]  prod_sh = prod9[16:8];
+    // ---- C9: mask*rr (0..256 times 0..255 fits 16 bits; one MULT9X9)
+    wire [15:0] prod_lo = mask9 * rr9;
+
+    // ---- E10 registers
+    reg [7:0] prod10 = 0 /* synthesis syn_preserve = 1 */;       // (mask*rr) >> 8
+    reg signed [12:0] bt10 = 0;
+
+    // ---- C10: final fold
+    wire [8:0]  prod_sh = {1'b0, prod10};
     wire [15:0] p8e = {7'b0, prod_sh};
     wire [15:0] sc_a = (p8e << 5) + (p8e << 1);
     wire [15:0] scaled = sc_a + p8e;                              // *35
-    wire signed [15:0] bt_ext = {{3{bt9[12]}}, bt9};
+    wire signed [15:0] bt_ext = {{3{bt10[12]}}, bt10};
     wire signed [15:0] scaled_s = $signed(scaled);
     wire signed [15:0] h_c = bt_ext + scaled_s - 16'sd205;
 
     always @(posedge clk) begin
         if (rst) begin
-            n1_5 <= 0; n2_5 <= 0; m5_1 <= 0; m5_2 <= 0; m5_3 <= 0;
-            pb1_6 <= 0; pb2_6 <= 0; r1_6 <= 0; r2_6 <= 0; r3_6 <= 0;
-            base7 <= 0; rr7 <= 0;
-            bt8 <= 0; mask8 <= 0; rr8 <= 0;
-            prod9 <= 0; bt9 <= 0; out_h <= 0;
+            n1_6 <= 0; n2_6 <= 0; m6_1 <= 0; m6_2 <= 0; m6_3 <= 0; hl6_1 <= 0; hl6_2 <= 0; hl6_3 <= 0;
+            pb1_7 <= 0; pb2_7 <= 0; r1_7 <= 0; r2_7 <= 0; r3_7 <= 0;
+            base8 <= 0; rr8 <= 0;
+            bt9 <= 0; mask9 <= 0; rr9 <= 0;
+            prod10 <= 0; bt10 <= 0; out_h <= 0;
         end else begin
-            // E5
-            n1_5 <= n1;
-            n2_5 <= n2;
-            m5_1 <= ridge_m(nr1);
-            m5_2 <= ridge_m(nr2);
-            m5_3 <= ridge_m(nr3);
             // E6
-            pb1_6 <= pb1_c;
-            pb2_6 <= pb2_c;
-            r1_6  <= sqh1;
-            r2_6  <= sqh2;
-            r3_6  <= sqh3;
+            n1_6 <= n1;
+            n2_6 <= n2;
+            m6_1 <= rm1;
+            m6_2 <= rm2;
+            m6_3 <= rm3;
+            hl6_1 <= sq_hl(rm1);
+            hl6_2 <= sq_hl(rm2);
+            hl6_3 <= sq_hl(rm3);
             // E7
-            base7 <= base_c;
-            rr7   <= rr_c;
+            pb1_7 <= pb1_c;
+            pb2_7 <= pb2_c;
+            r1_7  <= sqh1;
+            r2_7  <= sqh2;
+            r3_7  <= sqh3;
             // E8
-            bt8   <= bt_c;
-            mask8 <= mask_c;
-            rr8   <= rr7;
+            base8 <= base_c;
+            rr8   <= rr_c;
             // E9
-            prod9 <= prod_c;
-            bt9   <= bt8;
+            bt9   <= bt_c;
+            mask9 <= mask_c;
+            rr9   <= rr8;
             // E10
+            prod10 <= prod_lo[15:8];
+            bt10   <= bt9;
+            // E11
             out_h <= h_c;
         end
     end
 
-    assign out_valid = vp[10];
-    assign out_tag   = tag_p[10];
+    assign out_valid = vp[LAT];
+    assign out_tag   = tag_p[LAT];
+    assign pre_valid = vp[LAT-1];
+    assign pre_tag   = tag_p[LAT-1];
 endmodule

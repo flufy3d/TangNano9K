@@ -1,17 +1,24 @@
 // VISTA system shell for the Tang Nano 9K + 5-inch 800x480 RGB LCD:
-//   * 27 MHz -> 33.75 MHz core/PSRAM clock (rPLL; relaxed for timing closure)
+//   * 27 MHz -> 33.75 / 67.5 / 54 MHz core/PSRAM clock (rPLL, parameter FAST = 0 / 1 / 2);
+//     the LCD pixel clock is half of it
 //   * in-package 8 MB PSRAM controller (psram.v, shared through row_xfer)
 //   * framebuffer display: 200x120 RGB888 stored 1 pixel per 32-bit word, rows of 512
-//     words, buffer 0 at row address 0..119 and buffer 1 at rows 128..247
-//   * framebuffer writer: raster pixel stream -> row store -> PSRAM, double buffered,
-//     swapped at vertical blanking; the writer computes the frame hash
-//   * seed keys, LEDs and USB serial (line "seed frame hash" on every shown frame)
+//     words, buffer b at row address 128*b .. 128*b + 119
+//   * framebuffer writer (EXT = 0): raster pixel stream -> row store -> PSRAM, double
+//     buffered, swapped at vertical blanking; the writer computes the frame hash
+//   * external renderer (EXT = 1): single-word writes into the buffer back_buf, three
+//     buffers: a finished frame waits for the vertical blanking while the renderer already
+//     draws the next one into the third buffer
+//   * seed keys, LEDs and USB serial (line "seed frame hash" for every frame)
 //
 // The LCD and HDMI top levels differ only in what feeds the pixel stream (pix_we/pix_rgb):
 // top_fbtest drives a test pattern, top_lcd will drive the procedural renderer.
 module vista_sys #(
     parameter integer EXT = 0,         // 1: external renderer frame ready/hash + direct writes
-    parameter [31:0] BOOT_SEED = 32'd0
+    parameter [31:0] BOOT_SEED = 32'd0,
+    parameter integer FAST = 0,        // core / PSRAM clock: 0 = 33.75 MHz, 1 = 67.5 MHz, 2 = 54 MHz
+    parameter integer LINE_LATCH = 1   // 0: the values of a serial line stay put while it is sent
+                                       // (EXT, while line_busy), so they are not copied
 ) (
     input  wire        clk27,
     input  wire        btn_prev_n,    // S1
@@ -51,12 +58,21 @@ module vista_sys #(
     output wire        hr_rvalid,
     output wire [8:0]  hr_x,
     output wire [31:0] hr_data,
-    // external frame completion
-    input  wire        ext_frame_ready,
+    // external renderer: frame completion and report
+    input  wire        ext_frame_ready,   // level: the frame in back_buf is complete
+    output wire        ext_taken,         // with ext_frame_ready: queued for display; back_buf
+                                          // names the next buffer from the next clock on
+    input  wire        ext_line_stb,      // pulse: send the line "seed frame hash" below
     input  wire [31:0] ext_frame_hash,
     input  wire [15:0] ext_frame_no,
     input  wire [31:0] ext_frame_seed,
-    output wire        back_buf,
+    output wire        line_busy,         // the serial line is being sent
+    output wire [1:0]  back_buf,
+    // debug line: dbg_stb sends "dbg_a dbg_b dbg_c" in the same format as a frame line
+    input  wire        dbg_stb,
+    input  wire [31:0] dbg_a,
+    input  wire [15:0] dbg_b,
+    input  wire [31:0] dbg_c,
     // in-package PSRAM: the tools connect these six ports by name
     output wire [1:0]  O_psram_ck,
     output wire [1:0]  O_psram_ck_n,
@@ -68,7 +84,8 @@ module vista_sys #(
     // ------------------------------------------------------------ PLL (same as pcae2_sys)
     wire clk_i, clk_p, pll_lock;
     rPLL #(
-        .FCLKIN("27"), .IDIV_SEL(3), .FBDIV_SEL(4), .ODIV_SEL(16),
+        .FCLKIN("27"), .IDIV_SEL((FAST == 2) ? 0 : (FAST == 1) ? 1 : 3), .FBDIV_SEL((FAST == 2) ? 1 : 4),
+        .ODIV_SEL((FAST == 0) ? 16 : 8),
         .DYN_IDIV_SEL("false"), .DYN_FBDIV_SEL("false"), .DYN_ODIV_SEL("false"),
         .PSDA_SEL("0100"), .DYN_DA_EN("true"), .DUTYDA_SEL("1000"),
         .CLKOUT_FT_DIR(1'b1), .CLKOUTP_FT_DIR(1'b1), .CLKOUT_DLY_STEP(0), .CLKOUTP_DLY_STEP(0),
@@ -108,13 +125,15 @@ module vista_sys #(
     assign rst = rst_pll | boot_wait;
 
     // ------------------------------------------------------------ framebuffer swap state
-    reg front = 1'b0, back = 1'b1, front_valid = 1'b0;
+    reg [1:0] front = 2'd0, back = 2'd1;      // buffer shown, buffer being drawn
+    reg       front_valid = 1'b0;
+    reg       pend_valid = 1'b0;              // EXT: a finished frame waits for the blanking
+    reg [1:0] pend_buf = 2'd0;
     reg swap_stb_r = 1'b0;
     wire frame_ready;
     wire disp_req;
     wire [6:0] disp_row;
     assign back_buf = back;
-    wire frame_ready_eff = EXT ? ext_frame_ready : frame_ready;
     wire [31:0] frame_hash_eff = EXT ? ext_frame_hash : frame_hash;
     wire [15:0] frame_no_eff = EXT ? ext_frame_no : frame_no;
 
@@ -199,12 +218,12 @@ module vista_sys #(
         end else if (!xf_active && (dw_st == DW_IDLE)) begin
             if (disp_req) begin
                 xf_kind <= K_DISP; xf_rw <= 1'b1;
-                xf_row <= {4'b0, front, disp_row};
+                xf_row <= {3'b0, front, disp_row};
                 xf_go <= 1'b1; xf_active <= 1'b1;
                 disp_ack <= 1'b1;
             end else if (wr_req_eff) begin
                 xf_kind <= K_WR; xf_rw <= 1'b0;
-                xf_row <= {4'b0, back, wr_row[6:0]};
+                xf_row <= {3'b0, back, wr_row[6:0]};
                 xf_go <= 1'b1; xf_active <= 1'b1;
             end else if (hr_req && !hr_done_r) begin
                 xf_kind <= K_HR; xf_rw <= 1'b1;
@@ -219,7 +238,7 @@ module vista_sys #(
     wire disp_done_w = disp_done_r;
     wire line_tick_unused;
     fb_display u_disp (
-        .clk(clk), .rst(rst), .front(front), .front_valid(front_valid),
+        .clk(clk), .rst(rst), .front(front[0]), .front_valid(front_valid),
         .disp_req(disp_req), .disp_row(disp_row), .disp_ack(disp_ack_r),
         .disp_done(disp_done_w), .xfer_x(xf_x), .m_rvalid(m_rvalid), .m_rdata(m_rdata),
         .pclk(pclk), .rgb(rgb), .de(de), .hs(hs), .vs(vs), .dith(dith),
@@ -248,13 +267,27 @@ module vista_sys #(
     endgenerate
     assign swap_stb = swap_stb_r;
 
+    // EXT: front, pend_buf (while pend_valid) and back are three different buffers.  The
+    // frame tick comes four lines after the last row fetch of a frame and 45 lines before
+    // the first of the next, so `front` may change there whatever the PSRAM is doing.
+    wire       take  = (EXT != 0) && ext_frame_ready && !pend_valid;
+    wire [1:0] third = 2'd3 - front - back;
+    assign ext_taken = take;
     always @(posedge clk) begin
         swap_stb_r <= 1'b0;
         if (rst) begin
-            front <= 1'b0; back <= 1'b1; front_valid <= 1'b0;
-        end else if (frame_tick && frame_ready_eff && !xf_active && (dw_st == DW_IDLE)) begin
-            front <= ~front;
-            back <= ~back;
+            front <= 2'd0; back <= 2'd1; front_valid <= 1'b0; pend_valid <= 1'b0; pend_buf <= 2'd0;
+        end else if (EXT != 0) begin
+            if (take) begin
+                pend_valid <= 1'b1; pend_buf <= back; back <= third;
+            end else if (frame_tick && pend_valid) begin
+                front <= pend_buf; pend_valid <= 1'b0;
+                front_valid <= 1'b1;
+                swap_stb_r <= 1'b1;
+            end
+        end else if (frame_tick && frame_ready && !xf_active && (dw_st == DW_IDLE)) begin
+            front <= {1'b0, ~front[0]};
+            back <= {1'b0, ~back[0]};
             front_valid <= 1'b1;
             swap_stb_r <= 1'b1;
         end
@@ -262,7 +295,7 @@ module vista_sys #(
 
     // ------------------------------------------------------------ buttons / seed / LEDs
     // serial byte receiver (same 115200 8N1 timing as pcae2_sys)
-    localparam integer UART_DIV = 293;        // 33.75 MHz / 115200
+    localparam integer UART_DIV = (FAST == 2) ? 469 : (FAST == 1) ? 586 : 293;      // clock / 115200
     reg  [2:0]  rxs = 3'b111;
     reg  [9:0]  rdiv = 0;
     reg  [3:0]  rbits = 0;
@@ -310,37 +343,45 @@ module vista_sys #(
     reg  [3:0]  bits = 0;
     reg  [3:0]  tx_nib;
     reg  [7:0]  tx_char;
+    wire [31:0] t_seed = (LINE_LATCH != 0) ? l_seed : frame_seed_eff;
+    wire [15:0] t_gen  = (LINE_LATCH != 0) ? l_gen  : frame_no_eff;
+    wire [31:0] t_hash = (LINE_LATCH != 0) ? l_hash : frame_hash_eff;
+    assign line_busy = sending || (bits != 0);
     always @(*) begin
         case (ci)
-            5'd0:  tx_nib = l_seed[31:28];
-            5'd1:  tx_nib = l_seed[27:24];
-            5'd2:  tx_nib = l_seed[23:20];
-            5'd3:  tx_nib = l_seed[19:16];
-            5'd4:  tx_nib = l_seed[15:12];
-            5'd5:  tx_nib = l_seed[11:8];
-            5'd6:  tx_nib = l_seed[7:4];
-            5'd7:  tx_nib = l_seed[3:0];
-            5'd9:  tx_nib = l_gen[15:12];
-            5'd10: tx_nib = l_gen[11:8];
-            5'd11: tx_nib = l_gen[7:4];
-            5'd12: tx_nib = l_gen[3:0];
-            5'd14: tx_nib = l_hash[31:28];
-            5'd15: tx_nib = l_hash[27:24];
-            5'd16: tx_nib = l_hash[23:20];
-            5'd17: tx_nib = l_hash[19:16];
-            5'd18: tx_nib = l_hash[15:12];
-            5'd19: tx_nib = l_hash[11:8];
-            5'd20: tx_nib = l_hash[7:4];
-            default: tx_nib = l_hash[3:0];
+            5'd0:  tx_nib = t_seed[31:28];
+            5'd1:  tx_nib = t_seed[27:24];
+            5'd2:  tx_nib = t_seed[23:20];
+            5'd3:  tx_nib = t_seed[19:16];
+            5'd4:  tx_nib = t_seed[15:12];
+            5'd5:  tx_nib = t_seed[11:8];
+            5'd6:  tx_nib = t_seed[7:4];
+            5'd7:  tx_nib = t_seed[3:0];
+            5'd9:  tx_nib = t_gen[15:12];
+            5'd10: tx_nib = t_gen[11:8];
+            5'd11: tx_nib = t_gen[7:4];
+            5'd12: tx_nib = t_gen[3:0];
+            5'd14: tx_nib = t_hash[31:28];
+            5'd15: tx_nib = t_hash[27:24];
+            5'd16: tx_nib = t_hash[23:20];
+            5'd17: tx_nib = t_hash[19:16];
+            5'd18: tx_nib = t_hash[15:12];
+            5'd19: tx_nib = t_hash[11:8];
+            5'd20: tx_nib = t_hash[7:4];
+            default: tx_nib = t_hash[3:0];
         endcase
         if (ci == 5'd8 || ci == 5'd13) tx_char = 8'h20;
         else if (ci == 5'd22) tx_char = 8'h0D;
         else if (ci == 5'd23) tx_char = 8'h0A;
         else tx_char = hex(tx_nib);
     end
+    wire line_stb = (EXT != 0) ? ext_line_stb : swap_stb_r;
     always @(posedge clk) begin
-        if (swap_stb_r && !sending && bits == 0) begin
+        if (line_stb && !sending && bits == 0) begin
             l_seed <= frame_seed_eff; l_gen <= frame_no_eff; l_hash <= frame_hash_eff;
+            sending <= 1'b1; ci <= 0;
+        end else if (dbg_stb && !sending && bits == 0) begin
+            l_seed <= dbg_a; l_gen <= dbg_b; l_hash <= dbg_c;
             sending <= 1'b1; ci <= 0;
         end
         if (bits != 0) begin
