@@ -67,8 +67,9 @@ module vista_land (
         ST_SS_D=7'd11, ST_SS_T=7'd12, ST_SS_RD=7'd13, ST_SS_USE=7'd14,
         ST_N_HX=7'd20, ST_N_HZ=7'd21, ST_N_SQ1=7'd22, ST_N_SQ2=7'd23,
         ST_N_DONE=7'd24, ST_N_DOT1=7'd25, ST_N_DOT2=7'd26, ST_N_DOT3=7'd27,
-        ST_SH_M0=7'd30, ST_SH_QX=7'd31, ST_SH_QY=7'd32, ST_SH_QZ=7'd33,
-        ST_SH_HG=7'd34, ST_SH_FIN=7'd35, ST_SH_DONE=7'd36, ST_SH_PUT=7'd37,
+        ST_SH_QB=7'd30, ST_SH_GB=7'd31, ST_SH_HG=7'd34,
+        ST_SH_FIN=7'd35, ST_SH_DONE=7'd36, ST_SH_PUT=7'd37,
+        ST_N_BGWAIT=7'd38, ST_BATCH=7'd39,
         ST_TEX_CN=7'd40, ST_TEX_CNW=7'd41, ST_TEX_CN2W=7'd42,
         ST_A_INIT=7'd50, ST_A_SS1=7'd51, ST_A_SS2=7'd52, ST_A_GRM=7'd53,
         ST_A_SS3=7'd54, ST_A_TG2=7'd55, ST_GRS_PREP=7'd56, ST_GRS_LOOP=7'd57,
@@ -88,7 +89,7 @@ module vista_land (
         ST_LM2=7'd103, ST_SNOW_LINE=7'd104, ST_N_GZ=7'd105, ST_LIT_T=7'd86, ST_SNOW_SS=7'd106;
 
     reg [6:0] st = ST_IDLE;
-    reg [6:0] hret = 0, mret = 0, nret = 0, nzret = 0, aret = 0, ssret = 0;
+    reg [6:0] hret = 0, mret = 0, nret = 0, aret = 0, ssret = 0;
 
     reg [14:0] pix_r = 0;
     reg signed [17:0] hx = 0, hy = 0, hz = 0;
@@ -106,7 +107,6 @@ module vista_land (
     reg signed [15:0] nrqa = 0, nrqb = 0, nrqc = 0;
     reg [17:0] nrsqrt = 0;
     reg signed [8:0] ares = 0;
-    reg [7:0] nzres = 0;
     // sstep subroutine: shared parameter lookup by 3-bit operation code
     reg signed [17:0] ss_x = 0;
     reg [2:0] ss_op = 0;
@@ -136,6 +136,10 @@ module vista_land (
     reg signed [15:0] sh_st = 0;
     reg [3:0] sh_step = 0;
     reg signed [19:0] sqx = 0, sqy = 0, sqz = 0;
+    reg [1:0] sh_qsend = 0, sh_qrecv = 0, sh_qlast = 0;
+    reg [1:0] sh_gsend = 0;
+    reg       sh_glast = 0;
+    reg [9:0] sh_dst_r = 0;
     // colours / misc
     reg [7:0] alb_r = 0, alb_g = 0, alb_b = 0;
     reg [7:0] tmpc_r = 0, tmpc_g = 0, tmpc_b = 0;
@@ -144,32 +148,123 @@ module vista_land (
     reg [1:0] ch = 0;
     reg [8:0] gfac = 0, tg = 0, ts = 0, trock = 0, t1 = 0, tr1 = 0;
     reg [7:0] strata = 0, fog8 = 0;
-    reg [8:0] sn = 0, snow_fac = 0, snow_v = 0, snow_amt = 0;
-    reg [7:0] lm_v = 0, rm_v = 0;
+    reg [8:0] sn = 0, snow_fac = 0, snow_amt = 0;
+    reg [7:0] rm_v = 0;
     reg [8:0] light_amt = 0;
     reg [7:0] rim_amt = 0;
-    reg signed [35:0] dot_acc = 0;
-    reg [35:0] l2_acc = 0;
+
     reg signed [15:0] gap_r = 0;
     reg [7:0] ph_a = 0;
     reg signed [13:0] snow_line_r = 0;
+    reg nr_pending = 0, nr_got = 0;
+    // background texture-noise driver: starts both noise2 calls at pixel accept so
+    // they overlap normals and the shadow loop
+    localparam [2:0] NZ_IDLE=3'd0, NZ_CN_REQ=3'd1, NZ_CN_WAIT=3'd2,
+                     NZ_CN2_REQ=3'd3, NZ_CN2_WAIT=3'd4, NZ_DONE=3'd5;
+    reg [2:0] nzbg_st = NZ_IDLE;
+    reg h2_pending = 0;
+    reg [1:0] h_dual = 0;
+    // channel-parallel batch sequencer (11 phases of 3 independent channel products)
+    reg [3:0] b_op = 0;
+    reg [1:0] b_send = 0, b_recv = 0, b_last = 0;
 
     assign in_ready = (st == ST_IDLE) && !px_valid;
     assign px_x = pix_r[7:0];
     assign px_y = pix_r[14:8];
 
-    assign h_req_valid = (st == ST_HREQ);
-    assign m_req_valid = (st == ST_MREQ);
-    assign m_req_a = ma18;
-    assign m_req_b = mb18;
+    assign h_req_valid = (st == ST_HREQ) || ((st == ST_HWAIT) && h2_pending);
+    wire sh_q_req = (st == ST_SH_QB) && (sh_qsend != 2'd3);
+    wire sh_g_req = (st == ST_SH_GB) && (sh_gsend != 2'd2);
+    wire b_req = (st == ST_BATCH) && (b_send != 2'd3);
+    assign m_req_valid = (st == ST_MREQ) | sh_q_req | sh_g_req | b_req;
+    wire signed [17:0] sx18 = {{2{env_sun_x[15]}}, env_sun_x};
+    wire signed [17:0] sy18 = {{2{env_sun_y[15]}}, env_sun_y};
+    wire signed [17:0] sz18 = {{2{env_sun_z[15]}}, env_sun_z};
+    wire signed [17:0] st18 = {{2{sh_st[15]}}, sh_st};
+    wire signed [17:0] gap18 = {{2{gap_r[15]}}, gap_r};
+
+    // batch operand selection (by phase op and channel send index)
+    wire [7:0] b_alb = sel_rgb(b_send, alb_r, alb_g, alb_b);
+    wire [7:0] b_tmpc = sel_rgb(b_send, tmpc_r, tmpc_g, tmpc_b);
+    wire [7:0] b_tmpd = sel_rgb(b_send, tmpd_r, tmpd_g, tmpd_b);
+    wire [7:0] b_stc = sel_rgb(b_send, env_sunterm_r, env_sunterm_g, env_sunterm_b);
+    wire [7:0] b_ambc = sel_rgb(b_send, env_amb_r, env_amb_g, env_amb_b);
+    wire [7:0] b_zenc = sel_rgb(b_send, env_zen_r, env_zen_g, env_zen_b);
+    wire [7:0] b_fcc = sel_rgb(b_send, env_fogc_r, env_fogc_g, env_fogc_b);
+    wire signed [11:0] b_terr = (b_send == 2'd0) ? terr_r :
+                                (b_send == 2'd1) ? terr_g : terr_b;
+    wire signed [19:0] b_sq = (b_send == 2'd0) ? sqx :
+                              (b_send == 2'd1) ? sqy : sqz;
+    wire [8:0] b_ambd = {1'b0, b_ambc} + b_sq[8:0];
+    wire signed [12:0] b_dif = $signed({5'b0, b_fcc}) - $signed({b_terr[11], b_terr});
+    wire signed [9:0] b_dif10 = $signed(b_dif[9:0]);
+
+    reg signed [17:0] b_req_a, b_req_b;
+    always @(*) begin
+        b_req_a = 18'sd0; b_req_b = 18'sd0;
+        case (b_op)
+            4'd0: begin // grass blend
+                b_req_a = $signed({10'b0, grass_fn(b_send, gfac)}) - $signed({10'b0, b_alb});
+                b_req_b = $signed({9'b0, tg});
+            end
+            4'd1: begin // sand blend
+                b_req_a = $signed({10'b0, sand_fn(b_send)}) - $signed({10'b0, b_alb});
+                b_req_b = $signed({9'b0, ts});
+            end
+            4'd2: begin // rock base colour
+                b_req_a = $signed({10'b0, rockdiff_fn(b_send)});
+                b_req_b = $signed({10'b0, cn2});
+            end
+            4'd3: begin // rock strata shading
+                b_req_a = $signed({10'b0, b_tmpc});
+                b_req_b = $signed({10'b0, strata});
+            end
+            4'd4: begin // rock blend
+                b_req_a = $signed({10'b0, b_tmpd}) - $signed({10'b0, b_alb});
+                b_req_b = $signed({9'b0, trock});
+            end
+            4'd5: begin // snow blend
+                b_req_a = $signed({10'b0, snow_fn(b_send)}) - $signed({10'b0, b_alb});
+                b_req_b = $signed({9'b0, snow_amt});
+            end
+            4'd6: begin // lighting direct sun product
+                b_req_a = $signed({10'b0, b_stc});
+                b_req_b = $signed({9'b0, light_amt});
+            end
+            4'd7: begin // ambient + direct times albedo
+                b_req_a = $signed({10'b0, b_alb});
+                b_req_b = $signed({9'b0, b_ambd});
+            end
+            4'd8: begin // albedo * zenith for sky rim
+                b_req_a = $signed({10'b0, b_alb});
+                b_req_b = $signed({10'b0, b_zenc});
+            end
+            4'd9: begin // rim term
+                b_req_a = $signed({1'b0, b_sq[16:0]});
+                b_req_b = $signed({10'b0, rim_amt});
+            end
+            default: begin // fog
+                b_req_a = {{8{b_dif10[9]}}, b_dif10};
+                b_req_b = $signed({10'b0, fog8});
+            end
+        endcase
+    end
+    assign m_req_a = (st == ST_MREQ) ? ma18 :
+                     (st == ST_SH_QB) ? ((sh_qsend == 2'd0) ? sx18 :
+                                         (sh_qsend == 2'd1) ? sz18 : sy18) :
+                     (st == ST_BATCH) ? b_req_a : gap18;
+    assign m_req_b = (st == ST_MREQ) ? mb18 :
+                     (st == ST_SH_QB) ? st18 :
+                     (st == ST_BATCH) ? b_req_b :
+                     (sh_gsend[0] == 1'b0 ? 18'sd358 : 18'sd205);
     assign aux_req_valid = (st == ST_AUXREQ);
-    assign nz_req_valid = (st == ST_NZREQ);
+    assign nz_req_valid = (nzbg_st == NZ_CN_REQ) || (nzbg_st == NZ_CN2_REQ);
     assign nz_req_tag = 2'd0;
     assign nz_x = {{2{hx[17]}}, hx};
     assign nz_z = {{2{hz[17]}}, hz};
-    assign nz_k = (nzret == ST_TEX_CNW) ? 3'd3 : 3'd1;
-    assign nz_ox = (nzret == ST_TEX_CNW) ? 6'd13 : 6'd2;
-    assign nz_oz = (nzret == ST_TEX_CNW) ? 6'd27 : 6'd3;
+    assign nz_k = (nzbg_st == NZ_CN_REQ) ? 3'd3 : 3'd1;
+    assign nz_ox = (nzbg_st == NZ_CN_REQ) ? 6'd13 : 6'd2;
+    assign nz_oz = (nzbg_st == NZ_CN_REQ) ? 6'd27 : 6'd3;
     assign n_req_valid = (st == ST_NREQ);
     assign n_req_tag = 2'd1;
     assign n_req_l2 = n_l2;
@@ -249,6 +344,24 @@ module vista_land (
         end
     endfunction
 
+    // batch response helpers computed directly from the shared multiplier product
+    wire [35:0] mrp_u = m_resp_p;
+    wire signed [35:0] mrp_sr8s = m_resp_p >>> 8;
+    wire [35:0] mrp_sr8u = mrp_u >> 8;
+    wire [35:0] mrp_sr16 = mrp_u >> 16;
+    wire signed [19:0] mrp_cadd = $signed({{10{mrp_sr8s[9]}}, mrp_sr8s[9:0]});
+    wire [7:0] b_last_alb = sel_rgb(b_last, alb_r, alb_g, alb_b);
+    wire [7:0] b_last_blend = blend8(b_last_alb, mrp_cadd);
+    wire signed [11:0] b_last_terr = (b_last == 2'd0) ? terr_r :
+                                     (b_last == 2'd1) ? terr_g : terr_b;
+    wire [7:0] b_last_fog = clip8_21($signed({{9{b_last_terr[11]}}, b_last_terr}) +
+                                     $signed({{11{mrp_sr8s[9]}}, mrp_sr8s[9:0]}));
+    wire [11:0] mrp_terr_clamp = (mrp_sr8u[8:0] > 9'd255) ? 12'd255 :
+                                 {3'b0, mrp_sr8u[7:0]};
+    wire [11:0] mrp_rim_add = mrp_sr16[11:0];
+    wire signed [12:0] mrp_terr_rim = $signed({b_last_terr[11], b_last_terr}) +
+                                      $signed({1'b0, mrp_rim_add[11:0]});
+
     // ------------------------------------------------------------ arithmetic wires
     wire signed [19:0] hy20 = {{2{hy[17]}}, hy};
     wire signed [19:0] hx20 = {{2{hx[17]}}, hx};
@@ -262,7 +375,7 @@ module vista_land (
     wire signed [35:0] gx_neg_w = -mres_sr8s;
     wire signed [35:0] gz_neg_w = -mres_sr8s;
 
-    wire signed [35:0] dot_full = dot_acc + mres;
+    wire signed [35:0] dot_full = $signed(n_l2) + mres;
     wire signed [35:0] ndl_shift = dot_full >>> 22;
     wire [7:0] ndl_w = (ndl_shift <= 36'sd0) ? 8'd0 :
                        (ndl_shift >= 36'sd255) ? 8'd255 : ndl_shift[7:0];
@@ -277,6 +390,19 @@ module vista_land (
     wire signed [19:0] qx_w = hx20 + mdelta;
     wire signed [19:0] qy_w = hy20 + mdelta;
     wire signed [19:0] qz_w = hz20 + mdelta;
+    // direct response versions for batched shadow requests (response not held in mres)
+    wire signed [35:0] mp_sh15 = m_resp_p >>> 15;
+    wire signed [19:0] mdelta_p = mp_sh15[19:0];
+    wire signed [19:0] qx_p = hx20 + mdelta_p;
+    wire signed [19:0] qy_p = hy20 + mdelta_p;
+    wire signed [19:0] qz_p = hz20 + mdelta_p;
+    wire signed [35:0] lim_raw_p = m_resp_p >>> 8;
+    wire [8:0] lim_p = (lim_raw_p <= 36'sd0) ? 9'd0 :
+                       (lim_raw_p >= 36'sd256) ? 9'd256 : lim_raw_p[8:0];
+    wire [8:0] soft_new_p = (lim_p < sh_soft) ? lim_p : sh_soft;
+    wire signed [35:0] dst_raw_p = m_resp_p >>> 8;
+    wire [9:0] dst_p = (dst_raw_p < 36'sd46) ? 10'd46 :
+                       (dst_raw_p > 36'sd614) ? 10'd614 : dst_raw_p[9:0];
     wire signed [19:0] gy20 = h_res[15] ? 20'sd0 : $signed({4'b0, h_res});
     wire signed [19:0] gap_w = sqy - gy20;
     wire signed [15:0] gap16_w = gap_w[15:0];
@@ -287,7 +413,7 @@ module vista_land (
     wire signed [35:0] dst_raw = mres >>> 8;
     wire [9:0] dst_w = (dst_raw < 36'sd46) ? 10'd46 :
                        (dst_raw > 36'sd614) ? 10'd614 : dst_raw[9:0];
-    wire signed [15:0] st2_w = sh_st + $signed({6'b0, dst_w});
+    wire signed [15:0] st2_sh = sh_st + $signed({6'b0, sh_dst_r});
     wire [35:0] mres_sr8u = mres_u >> 8;
 
     // gfac / phase / strata / snow (products via shared DSP multiplier)
@@ -347,31 +473,74 @@ module vista_land (
             hx<=0; hy<=0; hz<=0; thit<=0; pix_r<=0; hsx<=0; gx<=0; gz<=0;
             ndl8<=0; slope8<=0; sh8<=0; cn<=0; cn2<=0; h_res<=0;
             ma18<=0; mb18<=0; mres<=0; n_l2<=0; n_sqrt<=0; nrqa<=0; nrqb<=0; nrqc<=0; nrsqrt<=0;
-            ares<=0; nzres<=0; ss_x<=0; ss_op<=0; ss_res<=0;
+            ares<=0; ss_x<=0; ss_op<=0; ss_res<=0;
             sh_soft<=0; sh_st<=0; sh_step<=0; sqx<=0; sqy<=0; sqz<=0;
+            sh_qsend<=0; sh_qrecv<=0; sh_qlast<=0; sh_gsend<=0; sh_glast<=0; sh_dst_r<=0;
             alb_r<=0; alb_g<=0; alb_b<=0; tmpc_r<=0; tmpc_g<=0; tmpc_b<=0; tmpd_r<=0; tmpd_g<=0; tmpd_b<=0;
             terr_r<=0; terr_g<=0; terr_b<=0; ch<=0;
             gfac<=0; tg<=0; ts<=0; trock<=0; t1<=0; tr1<=0; strata<=0; fog8<=0;
-            sn<=0; snow_fac<=0; snow_v<=0; snow_amt<=0; lm_v<=0; rm_v<=0; light_amt<=0; rim_amt<=0;
-            dot_acc<=0; l2_acc<=0; gap_r<=0; ph_a<=0; snow_line_r<=0;
-            hret<=0; mret<=0; nret<=0; nzret<=0; aret<=0; ssret<=0;
+            sn<=0; snow_fac<=0; snow_amt<=0; rm_v<=0; light_amt<=0; rim_amt<=0;
+            gap_r<=0; ph_a<=0; snow_line_r<=0;
+            nr_pending<=0; nr_got<=0; nzbg_st<=NZ_IDLE; cn<=0; cn2<=0;
+            h2_pending<=0; h_dual<=0;
+            b_op<=0; b_send<=0; b_recv<=0; b_last<=0;
+            hret<=0; mret<=0; nret<=0; aret<=0; ssret<=0;
             h_req_x<=0; h_req_z<=0; aux_addr<=0;
         end else begin
+            // normal-vector normalization result arrives asynchronously while the
+            // shadow loop keeps the engine busy
+            if (nr_pending && n_resp_valid && n_resp_tag == 2'd1) begin
+                nrqa <= n_resp_qa; nrqb <= n_resp_qb; nrqc <= n_resp_qc;
+                nr_pending <= 1'b0; nr_got <= 1'b1;
+            end
+            // background texture-noise driver
+            case (nzbg_st)
+                NZ_CN_REQ: if (nz_req_ready) nzbg_st <= NZ_CN_WAIT;
+                NZ_CN_WAIT: if (nz_resp_valid && nz_resp_tag == 2'd0) begin
+                    cn <= nz_resp_n; nzbg_st <= NZ_CN2_REQ;
+                end
+                NZ_CN2_REQ: if (nz_req_ready) nzbg_st <= NZ_CN2_WAIT;
+                NZ_CN2_WAIT: if (nz_resp_valid && nz_resp_tag == 2'd0) begin
+                    cn2 <= nz_resp_n; nzbg_st <= NZ_DONE;
+                end
+                default: ;
+            endcase
+            // second prefetched normal-height request is driven while waiting for the first
+            if ((st == ST_HWAIT) && h2_pending && h_req_ready) h2_pending <= 1'b0;
             case (st)
                 // ---------------------------------------------- helpers
-                ST_HWAIT: if (h_rsp_valid) begin h_res <= h_rsp_h; st <= hret; end
-                ST_HREQ:  if (h_req_ready) st <= ST_HWAIT;
+                ST_HWAIT: if (h_rsp_valid) begin
+                    if (h_dual == 2'd2) begin
+                        hsx <= h_rsp_h; h_dual <= 2'd1;
+                    end else if (h_dual == 2'd1) begin
+                        h_res <= h_rsp_h; h_dual <= 2'd0; st <= ST_N_HZ;
+                    end else begin
+                        h_res <= h_rsp_h; st <= hret;
+                    end
+                end
+                ST_HREQ:  if (h_req_ready) begin
+                    st <= ST_HWAIT;
+                    if (h2_pending) begin h_req_x <= {{2{hx[17]}}, hx}; h_req_z <= hz20 + 20'sd90; end
+                end
                 ST_MWAIT: if (m_resp_valid) begin mres <= m_resp_p; st <= mret; end
                 ST_MREQ:  if (m_req_ready) st <= ST_MWAIT;
                 ST_AUXWAIT: if (aux_resp_valid && aux_resp_port == 2'd0) begin ares <= aux_resp_data; st <= aret; end
                 ST_AUXREQ:  if (aux_req_ready) st <= ST_AUXWAIT;
-                ST_NZWAIT: if (nz_resp_valid && nz_resp_tag == 2'd0) begin nzres <= nz_resp_n; st <= nzret; end
-                ST_NZREQ:  if (nz_req_ready) st <= ST_NZWAIT;
                 ST_NWAIT:  if (n_resp_valid && n_resp_tag == 2'd1) begin
                                 nrqa <= n_resp_qa; nrqb <= n_resp_qb; nrqc <= n_resp_qc;
                                 nrsqrt <= n_resp_sqrt; st <= nret;
                             end
-                ST_NREQ:   if (n_req_ready) st <= ST_NWAIT;
+                ST_NREQ:   if (n_req_ready) begin
+                    if (!n_sqrt) begin
+                        nr_pending <= 1'b1; nr_got <= 1'b0;
+                        if (env_sun_y <= 16'sd0) st <= ST_N_BGWAIT;
+                        else begin
+                            sh_soft <= 9'd256; sh_st <= 16'sd46; sh_step <= 4'd0;
+                            sh_qsend <= 0; sh_qrecv <= 0; sh_qlast <= 0;
+                            st <= ST_SH_QB;
+                        end
+                    end else st <= ST_NWAIT;
+                end
                 ST_SS_D: begin
                     ma18 <= ss_clamp; mb18 <= ss_M; mret <= ST_SS_T; st <= ST_MREQ;
                 end
@@ -391,16 +560,12 @@ module vista_land (
                         pix_r <= in_pix; hx <= in_hx; hy <= in_hy; hz <= in_hz; thit <= in_t;
                         h_req_x <= {{2{in_hx[17]}}, in_hx} + 20'sd90;
                         h_req_z <= {{2{in_hz[17]}}, in_hz};
+                        h2_pending <= 1'b1; h_dual <= 2'd2;
+                        nzbg_st <= NZ_CN_REQ;
                         hret <= ST_N_HX; st <= ST_HREQ;
                     end
                 end
                 // ---------------------------------------------- normals
-                ST_N_HX: begin
-                    hsx <= h_res;
-                    h_req_x <= hx20;
-                    h_req_z <= hz20 + 20'sd90;
-                    hret <= ST_N_HZ; st <= ST_HREQ;
-                end
                 ST_N_HZ: begin
                     ma18 <= dx_h[17:0]; mb18 <= 18'sd728;
                     mret <= ST_N_GX; st <= ST_MREQ;
@@ -416,28 +581,28 @@ module vista_land (
                     mret <= ST_N_SQ1; st <= ST_MREQ;
                 end
                 ST_N_SQ1: begin
-                    l2_acc <= mres[35:0];
+                    n_l2 <= mres[35:0];
                     ma18 <= gz; mb18 <= gz; mret <= ST_N_SQ2; st <= ST_MREQ;
                 end
                 ST_N_SQ2: begin
-                    n_l2 <= l2_acc + mres[35:0] + 36'd65536;
+                    n_l2 <= n_l2 + mres[35:0] + 36'd65536;
                     n_sqrt <= 1'b0; nret <= ST_N_DONE; st <= ST_NREQ;
                 end
-                ST_N_DONE: begin
+                ST_N_BGWAIT: if (!nr_pending && nr_got) begin
+                    nr_got <= 1'b0;
                     slope8 <= slope_w;
-                    dot_acc <= 36'sd0;
                     ma18 <= {{2{nrqa[15]}}, nrqa};
                     mb18 <= {{2{env_sun_x[15]}}, env_sun_x};
                     mret <= ST_N_DOT1; st <= ST_MREQ;
                 end
                 ST_N_DOT1: begin
-                    dot_acc <= mres;
+                    n_l2 <= mres[35:0];
                     ma18 <= {{2{nrqb[15]}}, nrqb};
                     mb18 <= {{2{env_sun_y[15]}}, env_sun_y};
                     mret <= ST_N_DOT2; st <= ST_MREQ;
                 end
                 ST_N_DOT2: begin
-                    dot_acc <= dot_acc + mres;
+                    n_l2 <= n_l2 + mres[35:0];
                     ma18 <= {{2{nrqc[15]}}, nrqc};
                     mb18 <= {{2{env_sun_z[15]}}, env_sun_z};
                     mret <= ST_N_DOT3; st <= ST_MREQ;
@@ -446,52 +611,57 @@ module vista_land (
                     ndl8 <= ndl_w;
                     if (env_sun_y <= 16'sd0) begin
                         sh8 <= 9'd0; st <= ST_TEX_CN;
-                    end else begin
-                        sh_soft <= 9'd256; sh_st <= 16'sd46; sh_step <= 4'd0;
-                        st <= ST_SH_M0;
-                    end
+                    end else st <= ST_SH_FIN;
                 end
                 // ---------------------------------------------- shadow
-                ST_SH_M0: begin
-                    ma18 <= {{2{env_sun_x[15]}}, env_sun_x};
-                    mb18 <= {{2{sh_st[15]}}, sh_st};
-                    mret <= ST_SH_QX; st <= ST_MREQ;
-                end
-                ST_SH_QX: begin
-                    sqx <= qx_w;
-                    ma18 <= {{2{env_sun_y[15]}}, env_sun_y};
-                    mb18 <= {{2{sh_st[15]}}, sh_st};
-                    mret <= ST_SH_QY; st <= ST_MREQ;
-                end
-                ST_SH_QY: begin
-                    sqy <= qy_w;
-                    ma18 <= {{2{env_sun_z[15]}}, env_sun_z};
-                    mb18 <= {{2{sh_st[15]}}, sh_st};
-                    mret <= ST_SH_QZ; st <= ST_MREQ;
-                end
-                ST_SH_QZ: begin
-                    sqz <= qz_w;
-                    h_req_x <= sqx;
-                    h_req_z <= qz_w;
-                    hret <= ST_SH_HG; st <= ST_HREQ;
+                // Three q vector products (x,z,y) are issued back-to-back to the shared
+                // multiplier; responses arrive one clock later in the same order.
+                ST_SH_QB: begin
+                    if (sh_q_req && m_req_ready) begin
+                        sh_qlast <= sh_qsend;
+                        sh_qsend <= sh_qsend + 2'd1;
+                    end
+                    if (m_resp_valid) begin
+                        case (sh_qlast)
+                            2'd0: sqx <= qx_p;
+                            2'd1: sqz <= qz_p;
+                            default: sqy <= qy_p;
+                        endcase
+                        if (sh_qrecv == 2'd2) begin
+                            sh_qrecv <= 2'd0;
+                            h_req_x <= sqx;
+                            h_req_z <= sqz;
+                            hret <= ST_SH_HG;
+                            st <= ST_HREQ;
+                        end else sh_qrecv <= sh_qrecv + 2'd1;
+                    end
                 end
                 ST_SH_HG: begin
                     gap_r <= gap16_w;
-                    ma18 <= {{2{gap16_w[15]}}, gap16_w};
-                    mb18 <= 18'sd358;
-                    mret <= ST_SH_LIM; st <= ST_MREQ;
+                    sh_gsend <= 0; sh_glast <= 0;
+                    st <= ST_SH_GB;
                 end
-                ST_SH_LIM: begin
-                    sh_soft <= soft_new;
-                    ma18 <= {{2{gap_r[15]}}, gap_r};
-                    mb18 <= 18'sd205;
-                    mret <= ST_SH_DST; st <= ST_MREQ;
+                // Two gap products (358 and 205) are issued back-to-back.
+                ST_SH_GB: begin
+                    if (sh_g_req && m_req_ready) begin
+                        sh_glast <= sh_gsend[0];
+                        sh_gsend <= sh_gsend + 2'd1;
+                    end
+                    if (m_resp_valid) begin
+                        if (!sh_glast) sh_soft <= soft_new_p;
+                        else begin
+                            sh_dst_r <= dst_p;
+                            st <= ST_SH_DST;
+                        end
+                    end
                 end
                 ST_SH_DST: begin
-                    if ((gap_r < 16'sd5) || (sh_step == 4'd13) || (st2_w > 16'sd4352))
-                        st <= ST_SH_FIN;
+                    if ((gap_r < 16'sd5) || (sh_step == 4'd13) || (st2_sh > 16'sd4352))
+                        st <= ST_N_BGWAIT;
                     else begin
-                        sh_st <= st2_w; sh_step <= sh_step + 4'd1; st <= ST_SH_M0;
+                        sh_st <= st2_sh; sh_step <= sh_step + 4'd1;
+                        sh_qsend <= 0; sh_qrecv <= 0; sh_qlast <= 0;
+                        st <= ST_SH_QB;
                     end
                 end
                 ST_SH_FIN: begin
@@ -505,14 +675,7 @@ module vista_land (
                 end
                 ST_SH_PUT: begin sh8 <= mres_sr8u[8:0]; st <= ST_TEX_CN; end
                 // ---------------------------------------------- textures
-                ST_TEX_CN: begin
-                    nzret <= ST_TEX_CNW; st <= ST_NZREQ;
-                end
-                ST_TEX_CNW: begin
-                    cn <= nzres;
-                    nzret <= ST_TEX_CN2W; st <= ST_NZREQ;
-                end
-                ST_TEX_CN2W: begin cn2 <= nzres; st <= ST_A_INIT; end
+                ST_TEX_CN: if (nzbg_st == NZ_DONE) st <= ST_A_INIT;
                 // ---------------------------------------------- albedo
                 ST_A_INIT: begin
                     alb_r <= 8'd51; alb_g <= 8'd43; alb_b <= 8'd31;
@@ -542,20 +705,8 @@ module vista_land (
                     mret <= ST_A_TG2; st <= ST_MREQ;
                 end
                 ST_A_TG2: begin
-                    tg <= mres_sr8u[8:0]; ch <= 2'd0; st <= ST_GRS_PREP;
-                end
-                ST_GRS_PREP: begin
-                    ma18 <= $signed({10'b0, grass_fn(ch, gfac)}) - $signed({10'b0, alb_c});
-                    mb18 <= $signed({9'b0, tg});
-                    mret <= ST_GRS_LOOP; st <= ST_MREQ;
-                end
-                ST_GRS_LOOP: begin
-                    set_alb(ch, blend_c);
-                    if (ch != 2'd2) begin
-                        ch <= chn; st <= ST_GRS_PREP;
-                    end else begin
-                        ss_x <= hy; ss_op <= 3'd3; ssret <= ST_A_SD1; st <= ST_SS_D;
-                    end
+                    tg <= mres_sr8u[8:0];
+                    ss_x <= hy; ss_op <= 3'd3; ssret <= ST_A_SD1; st <= ST_SS_D;
                 end
                 ST_A_SD1: begin
                     t1 <= ss_res;
@@ -566,20 +717,10 @@ module vista_land (
                     mb18 <= $signed({9'b0, 9'd256 - ss_res});
                     mret <= ST_A_SD3; st <= ST_MREQ;
                 end
-                ST_A_SD3: begin ts <= mres_sr8u[8:0]; ch <= 2'd0; st <= ST_SND_PREP; end
-                ST_SND_PREP: begin
-                    ma18 <= $signed({10'b0, sand_fn(ch)}) - $signed({10'b0, alb_c});
-                    mb18 <= $signed({9'b0, ts});
-                    mret <= ST_SND_LOOP; st <= ST_MREQ;
-                end
-                ST_SND_LOOP: begin
-                    set_alb(ch, blend_c);
-                    if (ch != 2'd2) begin
-                        ch <= chn; st <= ST_SND_PREP;
-                    end else begin
-                        ma18 <= hy; mb18 <= 18'sd106;
-                        mret <= ST_PH_B; st <= ST_MREQ;
-                    end
+                ST_A_SD3: begin
+                    ts <= mres_sr8u[8:0];
+                    ma18 <= hy; mb18 <= 18'sd106;
+                    mret <= ST_PH_B; st <= ST_MREQ;
                 end
                 ST_PH_B: begin
                     ph_a <= mres_sr8u[7:0];
@@ -600,47 +741,9 @@ module vista_land (
                 end
                 ST_A_TR2: begin
                     trock <= (trock_sum > 10'd256) ? 9'd256 : trock_sum[8:0];
-                    ch <= 2'd0; st <= ST_RKB_PREP;
+                    st <= ST_SNOW_LINE;
                 end
-                ST_RKB_PREP: begin
-                    ma18 <= $signed({10'b0, rockdiff_fn(ch)});
-                    mb18 <= $signed({10'b0, cn2});
-                    mret <= ST_RKB_LOOP; st <= ST_MREQ;
-                end
-                ST_RKB_LOOP: begin
-                    case (ch)
-                        2'd0: tmpc_r <= rocklo_fn(ch) + mres_sr8u[7:0];
-                        2'd1: tmpc_g <= rocklo_fn(ch) + mres_sr8u[7:0];
-                        default: tmpc_b <= rocklo_fn(ch) + mres_sr8u[7:0];
-                    endcase
-                    if (ch != 2'd2) begin ch <= chn; st <= ST_RKB_PREP; end
-                    else begin ch <= 2'd0; st <= ST_RKC_PREP; end
-                end
-                ST_RKC_PREP: begin
-                    ma18 <= $signed({10'b0, tmpc_c});
-                    mb18 <= $signed({10'b0, strata});
-                    mret <= ST_RKC_LOOP; st <= ST_MREQ;
-                end
-                ST_RKC_LOOP: begin
-                    case (ch)
-                        2'd0: tmpd_r <= mres_sr8u[7:0];
-                        2'd1: tmpd_g <= mres_sr8u[7:0];
-                        default: tmpd_b <= mres_sr8u[7:0];
-                    endcase
-                    if (ch != 2'd2) begin ch <= chn; st <= ST_RKC_PREP; end
-                    else begin ch <= 2'd0; st <= ST_RKD_PREP; end
-                end
-                ST_RKD_PREP: begin
-                    ma18 <= $signed({10'b0, tmpd_c}) - $signed({10'b0, alb_c});
-                    mb18 <= $signed({9'b0, trock});
-                    mret <= ST_RKD_LOOP; st <= ST_MREQ;
-                end
-                ST_RKD_LOOP: begin
-                    set_alb(ch, blend_c);
-                    if (ch != 2'd2) begin ch <= chn; st <= ST_RKD_PREP; end
-                    else begin ch <= 2'd0; st <= ST_SNOW_LINE; end
-                end
-                // ---------------------------------------------- snow
+                // ---------------------------------------------- snow scalars
                 ST_SNOW_LINE: begin
                     ma18 <= {{8{cnm128[9]}}, cnm128};
                     mb18 <= 18'sd900;
@@ -672,36 +775,22 @@ module vista_land (
                     mret <= ST_SNOW_F2; st <= ST_MREQ;
                 end
                 ST_SNOW_F2: begin
-                    snow_v <= mres_sr8u[8:0];
                     ma18 <= $signed({9'b0, mres_sr8u[8:0]});
                     mb18 <= 18'sd215;
                     mret <= ST_SNOW_F3; st <= ST_MREQ;
                 end
                 ST_SNOW_F3: begin
-                    snow_amt <= mres_sr8u[8:0]; ch <= 2'd0; st <= ST_SNW_PREP;
+                    snow_amt <= mres_sr8u[8:0];
+                    ma18 <= $signed({10'b0, ndl8});
+                    mb18 <= $signed({9'b0, sh8});
+                    mret <= ST_LM0; st <= ST_MREQ;
                 end
-                ST_SNW_PREP: begin
-                    ma18 <= $signed({10'b0, snow_fn(ch)}) - $signed({10'b0, alb_c});
-                    mb18 <= $signed({9'b0, snow_amt});
-                    mret <= ST_SNW_LOOP; st <= ST_MREQ;
-                end
-                ST_SNW_LOOP: begin
-                    set_alb(ch, blend_c);
-                    if (ch != 2'd2) begin ch <= chn; st <= ST_SNW_PREP; end
-                    else begin
-                        ma18 <= $signed({10'b0, ndl8});
-                        mb18 <= $signed({9'b0, sh8});
-                        mret <= ST_LM0; st <= ST_MREQ;
-                    end
-                end
-                // ---------------------------------------------- lighting / fog
+                // ---------------------------------------------- lighting scalars
                 ST_LM0: begin
-                    lm_v <= mres_sr8u[7:0];
                     ma18 <= $signed({10'b0, mres_sr8u[7:0]});
                     mb18 <= 18'sd350;
                     mret <= ST_LM2; st <= ST_MREQ;
                 end
-                ST_LM1: st <= ST_LM2;
                 ST_LM2: begin
                     light_amt <= mres_sr8u[8:0];
                     ma18 <= $signed({10'b0, slope8});
@@ -714,58 +803,89 @@ module vista_land (
                 end
                 ST_RM1: begin
                     rim_amt <= rim_amt_w;
-                    ch <= 2'd0;
-                    st <= ST_LIT_T;
+                    aux_addr <= {2'b10, fidx_w};
+                    aret <= ST_FOG_W; st <= ST_AUXREQ;
                 end
-                ST_LIT_T: begin
-                    ma18 <= $signed({10'b0, st_c});
-                    mb18 <= $signed({9'b0, light_amt});
-                    mret <= ST_LIT_DIR; st <= ST_MREQ;
+                ST_FOG_W: begin
+                    fog8 <= ares[7:0];
+                    b_op <= 4'd0; b_send <= 2'd0; b_recv <= 2'd0; b_last <= 2'd0;
+                    st <= ST_BATCH;
                 end
-                ST_LIT_DIR: begin
-                    ma18 <= $signed({10'b0, alb_c});
-                    mb18 <= $signed({9'b0, ambd_w});
-                    mret <= ST_LIT_TERR; st <= ST_MREQ;
-                end
-                ST_LIT_TERR: begin
-                    if (ch == 2'd0) terr_r <= terr_clamp_w;
-                    else if (ch == 2'd1) terr_g <= terr_clamp_w;
-                    else terr_b <= terr_clamp_w;
-                    ma18 <= $signed({10'b0, alb_c});
-                    mb18 <= $signed({10'b0, zen_c});
-                    mret <= ST_LIT_AZ; st <= ST_MREQ;
-                end
-                ST_LIT_AZ: begin
-                    ma18 <= $signed({1'b0, mres[16:0]});
-                    mb18 <= $signed({10'b0, rim_amt});
-                    mret <= ST_LIT_RIM; st <= ST_MREQ;
-                end
-                ST_LIT_RIM: begin
-                    if (ch == 2'd0) terr_r <= $signed(terr_plus_rim[11:0]);
-                    else if (ch == 2'd1) terr_g <= $signed(terr_plus_rim[11:0]);
-                    else terr_b <= $signed(terr_plus_rim[11:0]);
-                    if (ch != 2'd2) begin
-                        ch <= chn; st <= ST_LIT_T;
-                    end else begin
-                        ch <= 2'd0;
-                        aux_addr <= {2'b10, fidx_w};
-                        aret <= ST_FOG_W; st <= ST_AUXREQ;
+                // ---------------------------------------------- 3-channel batch shading
+                // Each phase issues three independent channel products back-to-back and
+                // applies the three replies in issue order (one shared multiplier slot).
+                ST_BATCH: begin
+                    if (b_req && m_req_ready) begin
+                        b_last <= b_send;
+                        b_send <= b_send + 2'd1;
+                    end
+                    if (m_resp_valid) begin
+                        case (b_op)
+                            4'd0, 4'd1, 4'd4, 4'd5: begin
+                                case (b_last)
+                                    2'd0: alb_r <= b_last_blend;
+                                    2'd1: alb_g <= b_last_blend;
+                                    default: alb_b <= b_last_blend;
+                                endcase
+                            end
+                            4'd2: begin
+                                case (b_last)
+                                    2'd0: tmpc_r <= rocklo_fn(b_last) + mrp_sr8u[7:0];
+                                    2'd1: tmpc_g <= rocklo_fn(b_last) + mrp_sr8u[7:0];
+                                    default: tmpc_b <= rocklo_fn(b_last) + mrp_sr8u[7:0];
+                                endcase
+                            end
+                            4'd3: begin
+                                case (b_last)
+                                    2'd0: tmpd_r <= mrp_sr8u[7:0];
+                                    2'd1: tmpd_g <= mrp_sr8u[7:0];
+                                    default: tmpd_b <= mrp_sr8u[7:0];
+                                endcase
+                            end
+                            4'd6: begin
+                                case (b_last)
+                                    2'd0: sqx <= {11'b0, mrp_sr8u[8:0]};
+                                    2'd1: sqy <= {11'b0, mrp_sr8u[8:0]};
+                                    default: sqz <= {11'b0, mrp_sr8u[8:0]};
+                                endcase
+                            end
+                            4'd7: begin
+                                case (b_last)
+                                    2'd0: terr_r <= mrp_terr_clamp;
+                                    2'd1: terr_g <= mrp_terr_clamp;
+                                    default: terr_b <= mrp_terr_clamp;
+                                endcase
+                            end
+                            4'd8: begin
+                                case (b_last)
+                                    2'd0: sqx <= {3'b0, m_resp_p[16:0]};
+                                    2'd1: sqy <= {3'b0, m_resp_p[16:0]};
+                                    default: sqz <= {3'b0, m_resp_p[16:0]};
+                                endcase
+                            end
+                            4'd9: begin
+                                case (b_last)
+                                    2'd0: terr_r <= mrp_terr_rim[11:0];
+                                    2'd1: terr_g <= mrp_terr_rim[11:0];
+                                    default: terr_b <= mrp_terr_rim[11:0];
+                                endcase
+                            end
+                            default: begin
+                                case (b_last)
+                                    2'd0: px_rgb[23:16] <= b_last_fog;
+                                    2'd1: px_rgb[15:8] <= b_last_fog;
+                                    default: px_rgb[7:0] <= b_last_fog;
+                                endcase
+                            end
+                        endcase
+                        if (b_recv == 2'd2) begin
+                            b_recv <= 2'd0; b_send <= 2'd0;
+                            if (b_op == 4'd10) st <= ST_OUT;
+                            else b_op <= b_op + 4'd1;
+                        end else b_recv <= b_recv + 2'd1;
                     end
                 end
-                ST_FOG_W: begin fog8 <= ares[7:0]; ch <= 2'd0; st <= ST_FG_PREP; end
-                ST_FG_PREP: begin
-                    ma18 <= {{8{dif_cur10[9]}}, dif_cur10};
-                    mb18 <= $signed({10'b0, fog8});
-                    mret <= ST_FG_LOOP; st <= ST_MREQ;
-                end
-                ST_FG_LOOP: begin
-                    if (ch == 2'd0) tmpd_r <= fog_out_c;
-                    else if (ch == 2'd1) tmpd_g <= fog_out_c;
-                    else tmpd_b <= fog_out_c;
-                    if (ch != 2'd2) begin ch <= chn; st <= ST_FG_PREP; end
-                    else st <= ST_OUT;
-                end
-                ST_OUT: begin px_rgb <= {tmpd_r, tmpd_g, tmpd_b}; px_valid <= 1; st <= ST_WAIT_PX; end
+                ST_OUT: begin px_valid <= 1'b1; st <= ST_WAIT_PX; end
                 ST_WAIT_PX: if (px_ready) begin px_valid <= 0; st <= ST_IDLE; end
                 default: st <= ST_IDLE;
             endcase

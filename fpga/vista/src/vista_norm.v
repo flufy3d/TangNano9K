@@ -1,8 +1,8 @@
-// VISTA fixed-point vector normalization unit (Step 3c, compact serial datapath).
-// One request at a time: radix-2 restoring isqrt (2 radicand bits/cycle, 18 clocks)
-// followed, for vector requests, by a serial magnitude divider over the three
-// components (16 clocks each plus one finish cycle).  The isqrt and divider share
-// one 21-bit compare/subtract datapath and one remainder/quotient register pair.
+// VISTA fixed-point vector normalization unit (Step 3c, radix-4 serial datapath).
+// One request at a time: two restoring sqrt steps per clock (4 radicand bits/cycle,
+// 9 clocks for a 36-bit l2) followed, for vector requests, by a two-bit-per-clock
+// serial magnitude divider over the three components (8 clocks each).  Both phases
+// share the same two cascaded 21-bit compare/subtract units and remainder registers.
 // Clients hold op_a/b/c stable on the selected op_tag until resp_valid.
 module vista_norm (
     input  wire               clk,
@@ -38,7 +38,7 @@ module vista_norm (
     reg [17:0] qreg = 0;
     reg [17:0] d_ln = 0;
     reg [1:0]  comp = 0;
-    reg [4:0]  cnt = 0;
+    reg [3:0]  cnt = 0;
     reg        fin_neg = 0;
 
     assign op_tag = tag_r;
@@ -49,18 +49,31 @@ module vista_norm (
     wire cur_neg = cur_raw[17];
     wire [17:0] cur_mag = cur_neg ? (~cur_raw + 18'd1) : cur_raw;
 
-    // shared 21-bit compare/subtract datapath
-    wire [18:0] ds19 = {rem[17:0], 1'b0} |
-                       ((cnt == 5'd0) ? {18'b0, cur_mag[0]} : 19'd0);
     wire mode_q = (st == S_Q);
-    wire [20:0] sub_a = mode_q ? {rem[18:0], l2sh[35:34]} : {2'b0, ds19};
-    wire [20:0] sub_b = mode_q ? {1'b0, qreg, 2'b01} : {2'b0, 1'b0, d_ln};
-    wire [21:0] sub_diff = {1'b0, sub_a} - {1'b0, sub_b};
-    wire sub_ge = !sub_diff[21];
-    wire [20:0] sub_r = sub_ge ? sub_diff[20:0] : sub_a;
 
-    wire [17:0] qroot_next = {qreg[16:0], sub_ge};
-    wire [15:0] qn16 = {qreg[14:0], sub_ge};
+    // ---- first restoring step (sqrt uses 2 radicand bits; division brings in mag[0] first)
+    wire [20:0] op_a1 = mode_q ? {rem[18:0], l2sh[35:34]} :
+                        ({2'b0, rem[17:0], 1'b0} |
+                         ((cnt == 4'd0) ? {20'b0, cur_mag[0]} : 21'd0));
+    wire [20:0] op_b1 = mode_q ? {1'b0, qreg, 2'b01} : {3'b0, d_ln};
+    wire [21:0] diff1 = {1'b0, op_a1} - {1'b0, op_b1};
+    wire        ge1 = !diff1[21];
+    wire [20:0] rem1 = ge1 ? diff1[20:0] : op_a1;
+
+    // ---- second restoring step in the same clock
+    wire [17:0] q_s1 = {qreg[16:0], ge1};
+    wire [20:0] sq_a2 = {rem1[18:0], l2sh[33:32]};
+    wire [20:0] sq_b2 = {1'b0, q_s1, 2'b01};
+    wire [20:0] dv_a2 = {2'b0, rem1[17:0], 1'b0};
+    wire [20:0] dv_b2 = {3'b0, d_ln};
+    wire [20:0] op_a2 = mode_q ? sq_a2 : dv_a2;
+    wire [20:0] op_b2 = mode_q ? sq_b2 : dv_b2;
+    wire [21:0] diff2 = {1'b0, op_a2} - {1'b0, op_b2};
+    wire        ge2 = !diff2[21];
+    wire [20:0] rem2 = ge2 ? diff2[20:0] : op_a2;
+
+    wire [17:0] q_sqrt2 = {qreg[15:0], ge1, ge2};
+    wire [17:0] q_div2  = {2'b0, qreg[13:0], ge1, ge2};
 
     function signed [15:0] fin_q;
         input [15:0] qmag;
@@ -93,22 +106,22 @@ module vista_norm (
                     st <= S_Q;
                 end
                 S_Q: begin
-                    l2sh <= {l2sh[33:0], 2'b00};
-                    qreg <= qroot_next;
-                    rem  <= sub_r[19:0];
-                    if (cnt == 5'd17) begin
+                    l2sh <= {l2sh[31:0], 4'b00};
+                    qreg <= q_sqrt2;
+                    rem  <= {1'b0, rem2[18:0]};
+                    if (cnt == 4'd8) begin
                         cnt <= 0;
                         if (is_sqrt) begin
                             resp_valid <= 1'b1; resp_tag <= tag_r;
                             resp_qa <= 16'sd0; resp_qb <= 16'sd0; resp_qc <= 16'sd0;
-                            resp_sqrt <= qroot_next;
+                            resp_sqrt <= q_sqrt2;
                             st <= S_IDLE;
                         end else begin
-                            d_ln <= (qroot_next == 18'd0) ? 18'd1 : qroot_next;
+                            d_ln <= (q_sqrt2 == 18'd0) ? 18'd1 : q_sqrt2;
                             qreg <= 0; comp <= 0;
                             st <= S_DPREP;
                         end
-                    end else cnt <= cnt + 5'd1;
+                    end else cnt <= cnt + 4'd1;
                 end
                 S_DPREP: begin
                     rem <= {3'b0, cur_mag[17:1]};
@@ -117,12 +130,12 @@ module vista_norm (
                     st <= S_DIV;
                 end
                 S_DIV: begin
-                    rem <= {2'b0, sub_r[17:0]};
-                    qreg <= {2'b0, qn16};
-                    if (cnt == 5'd15) begin
+                    rem <= {1'b0, rem2[18:0]};
+                    qreg <= q_div2;
+                    if (cnt == 4'd7) begin
                         fin_neg <= cur_neg;
                         st <= S_FIN;
-                    end else cnt <= cnt + 5'd1;
+                    end else cnt <= cnt + 4'd1;
                 end
                 S_FIN: begin
                     if (comp == 2'd0) resp_qa <= qfin_r;

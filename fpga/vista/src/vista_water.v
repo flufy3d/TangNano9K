@@ -109,15 +109,12 @@ module vista_water (
     reg [8:0] sunspec = 0;
     reg [9:0] spec1 = 0, spec_amt = 0, spec_part = 0, spec_sum_r = 0;
     reg [8:0] fres8 = 0;
-    reg signed [35:0] dot_acc = 0;
-    reg [35:0] l2_acc = 0;
     reg [7:0] nz1 = 0, nz2 = 0;
     reg signed [8:0] ares = 0;
     // result capture from sky
     reg ref_pending = 0, ref_done = 0;
     reg [7:0] rcol_r = 0, rcol_g = 0, rcol_b = 0;
     // colours
-    reg [7:0] wcol_r = 0, wcol_g = 0, wcol_b = 0;
     reg [7:0] fog8 = 0;
     reg [1:0] ch = 0;
 
@@ -171,7 +168,7 @@ module vista_water (
     wire signed [17:0] rnx_w = $signed({{9{da[8]}}, da}) >>> 2;
     wire signed [17:0] rnz_w = $signed({{9{db[8]}}, db}) >>> 2;
 
-    wire signed [35:0] dot_norm_full = dot_acc + mres;
+    wire signed [35:0] dot_norm_full = $signed(n_l2) + mres;
     wire signed [35:0] ddn_shift = dot_norm_full >>> 15;
     wire signed [17:0] ddn_w = ddn_shift[17:0];
     wire [35:0] mres_u = mres;
@@ -254,7 +251,7 @@ module vista_water (
     wire [7:0] deep_c = sel_rgb(ch, env_deep_r, env_deep_g, env_deep_b);
     wire [7:0] rcol_c = sel_rgb(ch, rcol_r, rcol_g, rcol_b);
     wire [7:0] sc_c = sel_rgb(ch, env_sun_r, env_sun_g, env_sun_b);
-    wire [7:0] wcol_c = sel_rgb(ch, wcol_r, wcol_g, wcol_b);
+    wire [7:0] wcol_c = (ch == 2'd0) ? px_rgb[23:16] : (ch == 2'd1) ? px_rgb[15:8] : px_rgb[7:0];
     wire [7:0] fc_c = sel_rgb(ch, env_fogc_r, env_fogc_g, env_fogc_b);
 
     wire [7:0] fidx_w = thit[14:7];
@@ -273,7 +270,7 @@ module vista_water (
     task set_wcol;
         input [1:0] c; input [7:0] v;
         begin
-            if (c==2'd0) wcol_r <= v; else if (c==2'd1) wcol_g <= v; else wcol_b <= v;
+            if (c==2'd0) px_rgb[23:16] <= v; else if (c==2'd1) px_rgb[15:8] <= v; else px_rgb[7:0] <= v;
         end
     endtask
 
@@ -285,9 +282,9 @@ module vista_water (
             n_l2<=0; nrqa<=0; nrqb<=0; nrqc<=0; nrx<=0; nry<=0; nrz<=0;
             ddn<=0; rx_r<=0; ry_r<=0; rz_r<=0; ryc_r<=0;
             ndh<=0; pcur<=0; pacc<=0; p24r<=0; p12_8<=0; p90_8<=0;
-            sunspec<=0; spec1<=0; spec_amt<=0; spec_part<=0; spec_sum_r<=0; fres8<=0; dot_acc<=0; l2_acc<=0;
+            sunspec<=0; spec1<=0; spec_amt<=0; spec_part<=0; spec_sum_r<=0; fres8<=0;
             nz1<=0; nz2<=0; ares<=0; ref_pending<=0; ref_done<=0;
-            rcol_r<=0; rcol_g<=0; rcol_b<=0; wcol_r<=0; wcol_g<=0; wcol_b<=0; fog8<=0; ch<=0;
+            rcol_r<=0; rcol_g<=0; rcol_b<=0; fog8<=0; ch<=0;
             mret<=0; nret<=0; nzret<=0; aret<=0; aux_addr<=0;
         end else begin
             // capture reflection response whenever available
@@ -337,26 +334,25 @@ module vista_water (
                     ma18 <= rnxa; mb18 <= rnxa; mret <= ST_SQ1; st <= ST_MREQ;
                 end
                 ST_SQ1: begin
-                    l2_acc <= mres[35:0];
+                    n_l2 <= mres[35:0];
                     ma18 <= rnza; mb18 <= rnza; mret <= ST_SQ2; st <= ST_MREQ;
                 end
                 ST_SQ2: begin
-                    n_l2 <= l2_acc + mres[35:0] + 36'd65536;
+                    n_l2 <= n_l2 + mres[35:0] + 36'd65536;
                     nret <= ST_N1_DONE; st <= ST_NREQ;
                 end
                 ST_N1_DONE: begin
                     nrx <= nrqa; nry <= nrqb; nrz <= nrqc;
-                    dot_acc <= 36'sd0;
                     ma18 <= {{2{wux[15]}}, wux}; mb18 <= {{2{nrqa[15]}}, nrqa};
                     mret <= ST_DOT1; st <= ST_MREQ;
                 end
                 ST_DOT1: begin
-                    dot_acc <= mres;
+                    n_l2 <= mres[35:0];
                     ma18 <= {{2{wuy[15]}}, wuy}; mb18 <= {{2{nrqb[15]}}, nrqb};
                     mret <= ST_DOT2; st <= ST_MREQ;
                 end
                 ST_DOT2: begin
-                    dot_acc <= dot_acc + mres;
+                    n_l2 <= n_l2 + mres[35:0];
                     ma18 <= {{2{wuz[15]}}, wuz}; mb18 <= {{2{nrqc[15]}}, nrqc};
                     mret <= ST_DOT3; st <= ST_MREQ;
                 end
@@ -404,29 +400,28 @@ module vista_water (
                     ma18 <= hxq_w; mb18 <= hxq_w; mret <= ST_HSQ1; st <= ST_MREQ;
                 end
                 ST_HSQ1: begin
-                    l2_acc <= mres[35:0];
+                    n_l2 <= mres[35:0];
                     ma18 <= wh_b; mb18 <= wh_b; mret <= ST_HSQ2; st <= ST_MREQ;
                 end
                 ST_HSQ2: begin
-                    l2_acc <= l2_acc + mres[35:0];
+                    n_l2 <= n_l2 + mres[35:0];
                     ma18 <= wh_c; mb18 <= wh_c; mret <= ST_HSQ3; st <= ST_MREQ;
                 end
                 ST_HSQ3: begin
-                    n_l2 <= l2_acc + mres[35:0];
+                    n_l2 <= n_l2 + mres[35:0];
                     nret <= ST_HDONE; st <= ST_NREQ;
                 end
                 ST_HDONE: begin
-                    dot_acc <= 36'sd0;
                     ma18 <= {{2{nrx[15]}}, nrx}; mb18 <= {{2{nrqa[15]}}, nrqa};
                     mret <= ST_NDH1; st <= ST_MREQ;
                 end
                 ST_NDH1: begin
-                    dot_acc <= mres;
+                    n_l2 <= mres[35:0];
                     ma18 <= {{2{nry[15]}}, nry}; mb18 <= {{2{nrqb[15]}}, nrqb};
                     mret <= ST_NDH2; st <= ST_MREQ;
                 end
                 ST_NDH2: begin
-                    dot_acc <= dot_acc + mres;
+                    n_l2 <= n_l2 + mres[35:0];
                     ma18 <= {{2{nrz[15]}}, nrz}; mb18 <= {{2{nrqc[15]}}, nrqc};
                     mret <= ST_NDH3; st <= ST_MREQ;
                 end
@@ -547,13 +542,13 @@ module vista_water (
                     mret <= ST_WFG_LOOP; st <= ST_MREQ;
                 end
                 ST_WFG_LOOP: begin
-                    if (ch == 2'd0) wcol_r <= fog_out_c;
-                    else if (ch == 2'd1) wcol_g <= fog_out_c;
-                    else wcol_b <= fog_out_c;
+                    if (ch == 2'd0) px_rgb[23:16] <= fog_out_c;
+                    else if (ch == 2'd1) px_rgb[15:8] <= fog_out_c;
+                    else px_rgb[7:0] <= fog_out_c;
                     if (ch != 2'd2) begin ch <= chn; st <= ST_WFG_PREP; end
                     else st <= ST_OUT;
                 end
-                ST_OUT: begin px_rgb <= {wcol_r, wcol_g, wcol_b}; px_valid <= 1; st <= ST_WPX; end
+                ST_OUT: begin px_valid <= 1; st <= ST_WPX; end
                 ST_WPX: if (px_ready) begin px_valid <= 0; st <= ST_IDLE; end
                 default: st <= ST_IDLE;
             endcase
