@@ -252,3 +252,34 @@ scratch）。`build.tcl lcd` 目标仍留空待渲染器源文件接入。
    约 2M 周期内并关闭 29.6 ns→14.8 ns 的时序（最差路径仍是 land 批次操作数到共享乘法器
    输入，27.3 ns），同时优化全天空云/极光路径（当前向量平均 748 周期/像素）。
 3. 逐帧 `proto.camera` / `scene_env` 动画控制器未做。
+
+## Step 3d 定宽 planet 重写 + 全帧全天空哈希验证（2026-12-16 深夜）
+
+### 定宽共享 planet/ring
+- `src/vista_sky_planet.v` 已重写：去掉 64 位行为级 `fdiv/isqrt64/sstep_fn`，所有乘法走共享
+  18×18 乘法服务、除法走 `vista_sky_div`、SIN8/SST 走共享 aux ROM、星环条纹噪声走共享
+  noise2（tag 2），两次开方用新增的 16 拍恢复式 `src/vista_sky_sqrt.v`，寄存器/位宽按模型
+  取值范围收紧。模型里不影响输出的行星表面噪声/经纬度/band/surf 死代码已省略。
+- `sim/tb_skyfull.v` 需要把 `src/vista_sky_sqrt.v` 一并编译；全部 8877 条四环境完整天空
+  向量逐位通过：**errors=0，7,423,688 周期（平均 836 周期/像素）**。相对重写前
+  （6,643,832 周期）因共享乘法串行化增加约 0.78M 周期，但模块变为纯定宽共享数据通路。
+- 全天空模块单独综合（`vista_sky_full` 含依赖）仍约 6.7k 逻辑，远超当前顶层剩余面积。
+
+### 全帧全天空仿真（`sim/top_lcd_full.v` / `sim/tb_lcd_full.v`）
+- 新建仿真验证顶层 `sim/top_lcd_full.v`：保留 `top_lcd` 的三大着色引擎/队列/PSRAM/哈希
+  控制，把 `u_sky` 换成 `vista_sky_full`，并把 top 的噪声仲裁扩为 3 客户端轮询
+  （land tag0 / water tag1 / full-sky tag2）；水反射任务仍走 sky_base，`in_frame=0`。
+- `sim/tb_lcd_full.v` 连续两帧逐位通过：**hash = `13419BC3`（两帧一致）**；
+  `hash_done` 6,917,883 周期、首次帧交换 7,666,561 周期、第二帧间隔 7,761,600 周期
+  （3c 简单天空基线为 3.07M / 3.23M / 3.33M）。
+- 可布线性：`top_lcd_full` 仅综合即 **13,221 逻辑**（10,475 LUT + 2,746 ALU），超过
+  GW1NR-9C 的 8,640 逻辑上限；因此可上板的 `top_lcd.v` 仍保留 3c 简单天空
+  （`EBE1F02E`，综合 PnR 7986 逻辑 / 4244 CLS），全天空链暂只能作为仿真 golden 顶层。
+
+### 仍未完成
+1. 面积受限全天空引擎：需要把 5 层天空（base/stars/planet/clouds/aurora）压缩成共享
+   数据通路（目标新增 ≤~1.1k 逻辑，才能放进剩余 654 逻辑 + 现有 `u_sky` 526 逻辑），
+   真正替换进可布线的 `top_lcd` 并重新上板验证 `13419BC3`。
+2. 30 fps / 67.5 MHz：全天空后 6.9M 周期渲染离 ~2M 更远，需彻底并行/共享重构并关闭
+   27.3 ns 关键路径到 14.8 ns。
+3. 逐帧相机/环境动画控制器（`proto.camera`/`scene_env`）。

@@ -8,10 +8,11 @@
 Step 3a（参考 ROM 表 + 位精确 5 路噪声高度单元）、Step 3b（位精确多上下文主步进）、
 Step 3c（射线生成 + 着色/简单天空 + top_lcd，已上板确认）、种子/相机净空控制器，以及
 radix-4 归一化/land/water 速度与面积优化已完成。Step 3d（行星/星环、云、星、极光）已有
-独立 RTL（`src/vista_sky_*.v`），`sim/tb_skyfull.v` 全部 8877 条完整天空向量逐位通过，
-但尚未接入 `top_lcd`：CLS 仍占 99%，且行星/星环模块目前是 64 位行为级参考实现，需要先做
-资源/位宽共享改造；独立全天空哈希目标 `13419BC3` 尚未在顶层的完整帧里验证；
-30 fps / 67.5 MHz 也仍未达到。**
+定宽 RTL（`src/vista_sky_*.v`），`sim/tb_skyfull.v` 全部 8877 条完整天空向量逐位通过；
+完整天空链已接入全帧仿真顶层 `sim/top_lcd_full.v`，连续两帧复现完整天空帧哈希
+**`13419BC3`**。可布线上板版本 `top_lcd.v` 仍保留 3c 简单天空（`EBE1F02E`）：全天空链
+当前综合逻辑 13,221（器件上限 8,640），需要进一步做资源共享引擎重构后才能放入；
+30 fps / 67.5 MHz 仍未达到。**
 
 ![参考画廊](docs/gallery.png)
 
@@ -135,23 +136,24 @@ fpga/vista/
 - 综合/PnR（33.75 MHz 约束，最终可布线版本）：逻辑 7986/8640（93%）、寄存器 5123/6771
   （76%）、BSRAM 25/26、DSP 9.75/10、CLS 4244/4320（99%）、0 建立/0 保持违例，setup
   余量 2.262 ns，Fmax 36.539 MHz（最差路径 `u_land/gfac → u_ms` 操作数选择，27.26 ns）。
-- **Step 3d 全天空独立 RTL（已验证，尚未接入 top_lcd）**：新增
-  `vista_sky_div`（有符号向下取整除法器，3000 随机向量通过）、`vista_sky_stars`
-  （1207 向量通过）、`vista_sky_clouds`（823 通过）、`vista_sky_aurora`（983 通过）、
-  `vista_sky_planet` + `vista_sky_sin8.vh`（行星/星环，当前为 64 位行为级算术，
-  1240 条门控向量通过）以及链式包裹 `vista_sky_full`（sky_base→stars→planet→clouds→
-  aurora，共享外部乘法/aux/noise2/divider）。`sim/tb_skyfull.v` 用仓库现有
-  `sim/skyfull_vecs.mem` 验证 4 组环境 8877 条完整天空向量：**errors=0，
-  6,643,832 周期，平均 748 周期/像素**。完整天空 seed1/t=0 目标哈希 `13419BC3`
-  仍未在 `top_lcd` 完整帧中验证。
-- 未完成：全天空层接入 `top_lcd`（需把行为级 planet/ring 改写为资源受限定宽共享数据通路，
-  当前顶层只剩 76 个 CLS 空位）；30 fps / 67.5 MHz（当前 33.75 MHz 下 3.07M 周期渲染 +
-  垂直空白等待，需压到约 2M 周期并把 27.3 ns 关键路径收敛到 14.8 ns）；逐帧
-  `proto.camera`/`scene_env` 相机与环境动画控制器。
+- **Step 3d 全天空 RTL（已验证，全帧仿真哈希 `13419BC3`）**：已有
+  `vista_sky_div`（有符号向下取整除法器）、`vista_sky_stars`、`vista_sky_clouds`、
+  `vista_sky_aurora`、`vista_sky_planet` + `vista_sky_sin8.vh`、`vista_sky_sqrt` 以及
+  链式包裹 `vista_sky_full`（sky_base→stars→planet→clouds→aurora）。行星/星环已改写为
+  定宽共享数据通路（共享乘法/除法/aux/noise2 端口），`sim/tb_skyfull.v` 全部 8877 条
+  向量 **errors=0，7,423,688 周期**。新全帧仿真顶层 `sim/top_lcd_full.v` 接入完整天空链
+  和 3 客户端噪声仲裁，`sim/tb_lcd_full.v` 连续两帧哈希均为 **`13419BC3`**：渲染完成
+  6,917,883 周期，首次交换 7,666,561 周期，第二帧间隔 7,761,600 周期。全天空顶层综合
+  逻辑 13,221（10,475 LUT + 2,746 ALU）超过 8,640 上限，因此可布线上板版本仍为
+  `top_lcd.v`（7986 逻辑、3c 简单天空、板级验证 `EBE1F02E`）。下一步需要把全天空层
+  压成面积受限的共享引擎后才能替换进 `top_lcd`。
+- 未完成：全天空接入可布线 `top_lcd`（当前顶层只剩 76 个 CLS 空位）；30 fps / 67.5 MHz
+  （当前 33.75 MHz 下 3.07M 周期渲染 + 垂直空白等待，需压到约 2M 周期并把 27.3 ns
+  关键路径收敛到 14.8 ns）；逐帧 `proto.camera`/`scene_env` 相机与环境动画控制器。
 
 ## 下一步
 
-`docs/step3-plan.md` 记录了 3a/3b/3c 与独立 Step 3d 的完成细节和后续方案。下一步先把
-`vista_sky_planet` 和完整天空链路改造成面积受限、定宽共享数据通路并接入 `top_lcd`，
-验证顶层完整帧哈希 `13419BC3`；然后继续压缩周期到约 2M（含垂直空白等待）并把
-27.3 ns 关键路径收敛到 67.5 MHz 的 14.8 ns，同时实现逐帧相机/环境动画参数控制器。
+`docs/step3-plan.md` 记录了 3a/3b/3c 与 Step 3d 全帧仿真的完成细节和后续方案。下一步
+需要把全天空链压成面积受限的共享引擎（可用微码/共享数据通路）以便真正放进可布线
+`top_lcd`，然后继续压缩周期到约 2M（含垂直空白等待）并把 27.3 ns 关键路径收敛到
+67.5 MHz 的 14.8 ns，同时实现逐帧相机/环境动画参数控制器。
